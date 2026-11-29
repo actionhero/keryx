@@ -15,6 +15,7 @@ const original = {
   redis: config.redis.connectionString,
   database: config.database.connectionString,
   port: config.server.web.port,
+  host: config.server.web.host,
 };
 
 let blocker: ReturnType<typeof Bun.serve>;
@@ -22,6 +23,11 @@ let blocker: ReturnType<typeof Bun.serve>;
 beforeAll(() => {
   config.redis.connectionString = "memory://";
   config.database.connectionString = "";
+
+  // Pin an explicit IPv4 address. "localhost" can resolve to both 127.0.0.1 and
+  // ::1 (as on GitHub runners), letting the web server bind the other address
+  // family on the same port instead of hitting EADDRINUSE.
+  config.server.web.host = "127.0.0.1";
 
   // Hold a port so the web server can't bind it.
   blocker = Bun.serve({
@@ -45,6 +51,7 @@ afterAll(() => {
   config.redis.connectionString = original.redis;
   config.database.connectionString = original.database;
   config.server.web.port = original.port;
+  config.server.web.host = original.host;
 });
 
 test("WebServer.start() rejects with SERVER_START when the port is in use", async () => {
@@ -55,6 +62,9 @@ test("WebServer.start() rejects with SERVER_START when the port is in use", asyn
     await web.start();
   } catch (e) {
     error = e;
+  } finally {
+    // If start() unexpectedly succeeded, don't leak a listener into later tests.
+    await web.stop();
   }
 
   expect(error).toBeInstanceOf(TypedError);
