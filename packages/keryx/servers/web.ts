@@ -147,13 +147,20 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
 
   async initialize() {}
 
+  /**
+   * Bind `Bun.serve()` to the configured host and port. No-ops when the web server is disabled.
+   *
+   * @throws {TypedError} With `ErrorType.SERVER_START` when the listener can't be created (for
+   *   example `EADDRINUSE` because another process holds the port). The error is logged first, and
+   *   `api.start()` rejects, so the process never reports a successful start without a listener.
+   */
   async start() {
     if (config.server.web.enabled !== true) return;
     this.shuttingDown = false;
 
-    let startupAttempts = 0;
+    let server: ReturnType<typeof Bun.serve>;
     try {
-      const server = Bun.serve({
+      server = Bun.serve({
         port: config.server.web.port,
         hostname: config.server.web.host,
         fetch: this.handleIncomingConnection.bind(this),
@@ -164,21 +171,29 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
           close: this.handleWebSocketConnectionClose.bind(this),
         },
       });
-      this.server = server;
-      this.port = server.port ?? config.server.web.port;
-      this.url = `http://${config.server.web.host}:${this.port}`;
-      const startMessage = `started server @ ${this.url}`;
-      logger.info(logger.colorize ? ansi.bgBlue(startMessage) : startMessage);
-
-      const stackLeakWarning = shouldWarnStackLeak(
-        config.server.web.host,
-        config.server.web.includeStackInErrors,
-      );
-      if (stackLeakWarning) logger.warn(stackLeakWarning);
     } catch (e) {
-      await Bun.sleep(1000);
-      startupAttempts++;
+      const address = `${config.server.web.host}:${config.server.web.port}`;
+      const reason = e instanceof Error ? e.message : String(e);
+      const message = `failed to start web server @ ${address}: ${reason}`;
+      logger.error(message);
+      throw new TypedError({
+        message,
+        type: ErrorType.SERVER_START,
+        cause: e,
+      });
     }
+
+    this.server = server;
+    this.port = server.port ?? config.server.web.port;
+    this.url = `http://${config.server.web.host}:${this.port}`;
+    const startMessage = `started server @ ${this.url}`;
+    logger.info(logger.colorize ? ansi.bgBlue(startMessage) : startMessage);
+
+    const stackLeakWarning = shouldWarnStackLeak(
+      config.server.web.host,
+      config.server.web.includeStackInErrors,
+    );
+    if (stackLeakWarning) logger.warn(stackLeakWarning);
   }
 
   async stop() {

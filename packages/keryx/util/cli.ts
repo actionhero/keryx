@@ -189,7 +189,18 @@ export async function buildProgram(opts: {
     .summary("Run the server")
     .description("Start the Keryx server")
     .action(async () => {
-      await api.start();
+      try {
+        await api.start();
+      } catch (e) {
+        api.logger.fatal(e instanceof Error ? e.message : String(e));
+        // Tear down whatever did start (Redis, workers, etc.), then exit non-zero
+        // so process managers and health checks see the failure.
+        try {
+          await api.signals.stop("START_FAILED", ExitCode.error, false);
+        } finally {
+          process.exit(ExitCode.error);
+        }
+      }
     });
 
   // Load actions from the project directory

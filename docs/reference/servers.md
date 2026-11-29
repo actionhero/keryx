@@ -29,6 +29,8 @@ Servers are auto-discovered from the `servers/` directory, just like actions and
 
 The built-in web server uses `Bun.serve` to handle HTTP requests and WebSocket connections on the same port. It's configured via `config.server.web`.
 
+If the server can't bind its port (for example, another process already holds it), `start()` logs the error and throws a `TypedError` with `ErrorType.SERVER_START`. `api.start()` rejects, and `keryx start` stops whatever had already started and exits with code 1. It doesn't retry.
+
 ### HTTP Request Flow
 
 When an HTTP request comes in, the server:
