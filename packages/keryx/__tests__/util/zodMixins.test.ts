@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import {
   isSecret,
+  isSecretPath,
   paginationInputs,
   secret,
   zBooleanFromString,
@@ -111,5 +112,44 @@ describe("paginationInputs", () => {
   test("enforces custom maxLimit", () => {
     const schema = paginationInputs({ maxLimit: 50 });
     expect(() => schema.parse({ limit: 51 })).toThrow();
+  });
+});
+
+describe("isSecretPath", () => {
+  const schema = z.object({
+    name: z.string(),
+    password: secret(z.string()),
+    optionalToken: secret(z.string()).optional(),
+    wrappedToken: secret(z.string().optional()),
+    transformed: secret(z.string()).transform((s) => s.trim()),
+    credentials: secret(z.object({ apiKey: z.string() })),
+    users: z.array(z.object({ name: z.string(), pin: secret(z.string()) })),
+    byId: z.record(z.string(), z.object({ token: secret(z.string()) })),
+  });
+
+  test("finds top-level secret fields", () => {
+    expect(isSecretPath(schema, ["password"])).toBe(true);
+    expect(isSecretPath(schema, ["name"])).toBe(false);
+  });
+
+  test("looks through optional, default, and transform wrappers", () => {
+    expect(isSecretPath(schema, ["optionalToken"])).toBe(true);
+    expect(isSecretPath(schema, ["wrappedToken"])).toBe(true);
+    expect(isSecretPath(schema, ["transformed"])).toBe(true);
+  });
+
+  test("a secret parent hides its children", () => {
+    expect(isSecretPath(schema, ["credentials", "apiKey"])).toBe(true);
+  });
+
+  test("walks arrays and records", () => {
+    expect(isSecretPath(schema, ["users", 2, "pin"])).toBe(true);
+    expect(isSecretPath(schema, ["users", 2, "name"])).toBe(false);
+    expect(isSecretPath(schema, ["byId", "abc", "token"])).toBe(true);
+  });
+
+  test("returns false for unknown paths and the root", () => {
+    expect(isSecretPath(schema, ["nope"])).toBe(false);
+    expect(isSecretPath(schema, [])).toBe(false);
   });
 });

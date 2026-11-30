@@ -32,6 +32,50 @@ export function isSecret(schema: z.ZodType): boolean {
 }
 
 /**
+ * Check whether the field at `path` inside `schema` is marked as secret, either
+ * itself or through any schema that contains it (e.g. a `secret()` object hides
+ * all of its fields). Walks objects, arrays, and records, and looks through
+ * wrappers such as `.optional()`, `.nullable()`, `.default()`, and `.transform()`.
+ *
+ * @param schema - The root schema, usually an action's `inputs`.
+ * @param path - Path segments to the field, as in a Zod issue's `path`
+ *   (e.g. `["participants", 2, "password"]`). An empty path checks the root.
+ * @returns `true` if the field or one of its ancestors is secret. Returns `false`
+ *   when the path can't be resolved (e.g. it runs through a union).
+ * @example
+ * isSecretPath(z.object({ password: secret(z.string()) }), ["password"]); // true
+ */
+export function isSecretPath(
+  schema: z.ZodType,
+  path: readonly PropertyKey[],
+): boolean {
+  let current: z.ZodType | undefined = schema;
+  let i = 0;
+  while (current) {
+    if (isSecret(current)) return true;
+    const def = current._zod.def as unknown as Record<string, unknown>;
+    // Wrappers (optional, nullable, default, catch, readonly) and pipes (transform)
+    const inner = def.innerType ?? def.in;
+    if (inner) {
+      current = inner as z.ZodType;
+      continue;
+    }
+    if (i >= path.length) return false;
+    const segment = path[i++];
+    if (def.type === "object") {
+      current = (def.shape as Record<string, z.ZodType>)[String(segment)];
+    } else if (def.type === "array") {
+      current = def.element as z.ZodType;
+    } else if (def.type === "record") {
+      current = def.valueType as z.ZodType;
+    } else {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
  * Creates a Zod schema that accepts both boolean and string values,
  * transforming string representations of booleans to actual booleans.
  * Useful for handling form data where booleans come as strings.

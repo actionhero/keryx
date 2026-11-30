@@ -33,6 +33,18 @@ if (isSecret(schema)) {
 }
 ```
 
+## `isSecretPath(schema, path)`
+
+Check whether the field at a path inside a schema is secret, either itself or through a `secret()` parent. It walks objects, arrays, and records, and looks through `.optional()`, `.default()`, `.transform()`, and similar wrappers. The path is a Zod issue's `path`:
+
+```ts
+import { isSecretPath } from "keryx";
+
+isSecretPath(inputs, ["users", 2, "pin"]); // true if `pin` (or `users`) is secret()
+```
+
+Keryx uses it to keep secret values out of validation errors.
+
 ## `zBooleanFromString()`
 
 Creates a Zod schema that accepts both boolean and string values, transforming `"true"` and `"false"` strings into actual booleans. Useful for HTML form data where booleans arrive as strings.

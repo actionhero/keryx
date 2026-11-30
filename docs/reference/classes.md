@@ -214,6 +214,8 @@ class TypedError extends Error {
   type: ErrorType;
   key?: string; // which param caused the error
   value?: any; // what value was invalid
+  details?: Record<string, unknown>; // structured data returned to the client
+  status?: number; // HTTP status override for this one error
 
   constructor(args: {
     message: string;
@@ -221,8 +223,21 @@ class TypedError extends Error {
     cause?: unknown; // underlying error being wrapped (ES2022 Error.cause)
     key?: string;
     value?: any;
+    details?: Record<string, unknown>;
+    status?: number;
   });
 }
+```
+
+`details` is sent to the client in HTTP and WebSocket error payloads and in MCP tool errors. When an action's params fail validation, Keryx sets `details: { issues: ValidationIssue[] }` with one entry per invalid field:
+
+```ts
+type ValidationIssue = {
+  path: string; // dot-joined, e.g. "participants.2.name"
+  code: string; // Zod issue code, e.g. "too_small"
+  message: string;
+  secret?: true; // the field is declared with secret(); its value is never echoed
+};
 ```
 
 When wrapping a caught error, pass it via `cause` so the native ES2022 `Error.cause` chain is preserved. `console.error(err)` will walk the chain and print the inner error's stack under "Caused by:", which is invaluable when debugging initializer boot failures.
@@ -247,6 +262,8 @@ References:
 - [Node.js — `util.inspect`](https://nodejs.org/api/util.html#utilinspectobject-options) walks `.cause` by default
 
 ### ErrorType → HTTP Status Mapping
+
+These are the defaults in `ErrorStatusCodes`. Override them per type with `config.server.web.errorStatusCodes`, or per error with `status`. `errorStatus(error)` resolves the status in that order: the error's `status`, the config, the default, then `500`.
 
 | ErrorType                            | Status | When                                       |
 | ------------------------------------ | ------ | ------------------------------------------ |
@@ -274,6 +291,9 @@ References:
 | `CONNECTION_RATE_LIMITED`            | 429    | Client exceeded rate limit                 |
 | `CONNECTION_MCP_ELICITATION`         | 406    | Elicitation off MCP, or mode unsupported   |
 | `CONNECTION_TASK_DEFINITION`         | 500    | Task definition error                      |
+| `FORBIDDEN`                          | 403    | Action-level: caller isn't allowed         |
+| `CONFLICT`                           | 409    | Action-level: conflicts with current state |
+| `NOT_FOUND`                          | 404    | Action-level: resource doesn't exist       |
 
 ## Logger
 

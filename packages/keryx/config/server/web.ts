@@ -1,3 +1,4 @@
+import type { ErrorType } from "../../classes/TypedError";
 import { parseTrustProxy } from "../../util/clientIp";
 import { loadFromEnvIfSet } from "../../util/config";
 
@@ -53,6 +54,10 @@ export const configServerWeb = {
     maxSubscriptions: await loadFromEnvIfSet("WS_MAX_SUBSCRIPTIONS", 100),
     drainTimeout: await loadFromEnvIfSet("WS_DRAIN_TIMEOUT", 5000),
   },
+  // HTTP status per `ErrorType`, merged over the framework's `ErrorStatusCodes`. Set
+  // entries in your app's config, e.g. `{ CONNECTION_ACTION_PARAM_REQUIRED: 422 }` to
+  // return 422 instead of 406 for invalid params. Empty = framework defaults.
+  errorStatusCodes: {} as Partial<Record<ErrorType, number>>,
   includeStackInErrors: await loadFromEnvIfSet(
     "WEB_SERVER_INCLUDE_STACK_IN_ERRORS",
     (Bun.env.NODE_ENV ?? "development") !== "production",

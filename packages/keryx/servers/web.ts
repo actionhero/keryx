@@ -6,7 +6,7 @@ import { type HTTP_METHOD } from "../classes/Action";
 import { CONNECTION_TYPE, Connection } from "../classes/Connection";
 import { Server } from "../classes/Server";
 import { StreamingResponse } from "../classes/StreamingResponse";
-import { ErrorStatusCodes, ErrorType, TypedError } from "../classes/TypedError";
+import { ErrorType, TypedError } from "../classes/TypedError";
 import { config } from "../config";
 import type { PubSubMessage } from "../initializers/pubsub";
 import { ansi } from "../util/ansi";
@@ -18,6 +18,7 @@ import {
   buildError,
   buildErrorPayload,
   buildResponse,
+  errorStatus,
 } from "../util/webResponse";
 import {
   checkBodySize,
@@ -736,9 +737,7 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
 
     connection.destroy();
 
-    if (error && ErrorStatusCodes[error.type]) {
-      errorStatusCode = ErrorStatusCodes[error.type];
-    }
+    if (error) errorStatusCode = errorStatus(error);
 
     const builtResponse = error
       ? buildError(connection, error, errorStatusCode, requestOrigin)

@@ -112,11 +112,7 @@ export async function generateConfigFileContents(): Promise<
       'from "keryx"',
     );
     content = content.replace(
-      /from ["']\.\.\/classes\/Logger["']/g,
-      'from "keryx"',
-    );
-    content = content.replace(
-      /from ["']\.\.\/classes\/Plugin["']/g,
+      /from ["'](?:\.\.\/)+classes\/(?:Logger|Plugin|TypedError)["']/g,
       'from "keryx"',
     );
 
