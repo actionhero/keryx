@@ -242,6 +242,7 @@ describe("scaffoldProject", () => {
     expect(web).toContain('from "keryx"');
     expect(web).not.toContain("../../util/config");
     expect(web).not.toContain("../../util/clientIp");
+    expect(web).not.toContain("../../classes/TypedError");
 
     // No scaffolded config file may import framework internals by relative
     // path — those files don't exist in the user's project.
