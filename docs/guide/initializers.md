@@ -162,7 +162,7 @@ Each initializer declares which run modes it supports via `runModes`. Most initi
 
 ## Swagger / OpenAPI Schema Generation
 
-The `swagger` initializer (depends on `actions`) generates JSON Schema definitions for action response types using TypeScript AST parsing via [ts-morph](https://github.com/dsherret/ts-morph). It scans all action source files, finds the `run()` method return type, and converts it to JSON Schema.
+The `swagger` initializer (depends on `actions`) generates JSON Schema definitions for action response types using TypeScript AST parsing via [ts-morph](https://github.com/dsherret/ts-morph). It scans all action source files, finds the `run()` method return type, and converts it to JSON Schema. Both ways of declaring an action work: a `name = "..."` property, or extending `Action` and passing `super({ name: "..." })` a string literal. An action that inherits `run()` from a base class gets that method's return type.
 
 Sources come from three places, from lowest to highest precedence: the framework package, the package of each registered plugin that contributes actions, and your app (excluding `node_modules`). When two classes declare the same action name, the higher-precedence one wins. If your app defines its own `status`, its schema describes your `status`, not the built-in one. Plugin packages are found by resolving each plugin's `name` from your app root, so a plugin whose `name` isn't its npm package name gets empty response schemas.
 

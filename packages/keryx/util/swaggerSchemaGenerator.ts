@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import { mkdir } from "fs/promises";
 import path from "path";
-import type { SourceFile, Type } from "ts-morph";
+import type {
+  ClassDeclaration,
+  ClassExpression,
+  SourceFile,
+  SyntaxKind,
+  Type,
+} from "ts-morph";
 import type { KeryxPlugin } from "../classes/Plugin";
 import { config } from "../config";
 
@@ -282,6 +288,91 @@ export async function loadCachedSchemas(rootDir: string): Promise<{
   return null;
 }
 
+type ClassLike = ClassDeclaration | ClassExpression;
+
+/**
+ * Find the action name a class declares, in either of the two styles Keryx supports:
+ * a `name = "..."` property, or a `super({ name: "..." })` call in the constructor
+ * (for classes that extend `Action`). In the constructor style only a string literal
+ * counts — a base class that forwards its args (`super({ ...args })`) has no name
+ * of its own and is skipped.
+ *
+ * @param classDecl - The class to inspect
+ * @param kinds - ts-morph's `SyntaxKind` enum (passed in because ts-morph is loaded lazily)
+ * @returns The action name, or `undefined` if the class doesn't declare one
+ */
+function getActionName(
+  classDecl: ClassLike,
+  kinds: typeof SyntaxKind,
+): string | undefined {
+  const nameInitializer = classDecl.getProperty("name")?.getInitializer();
+  if (nameInitializer) {
+    // Remove quotes from string literal
+    return nameInitializer.getText().replace(/^["'`]|["'`]$/g, "");
+  }
+
+  for (const ctor of classDecl.getConstructors()) {
+    for (const call of ctor.getDescendantsOfKind(kinds.CallExpression)) {
+      if (call.getExpression().getKind() !== kinds.SuperKeyword) continue;
+
+      const value = call
+        .getArguments()[0]
+        ?.asKind(kinds.ObjectLiteralExpression)
+        ?.getProperty("name")
+        ?.asKind(kinds.PropertyAssignment)
+        ?.getInitializer();
+      const literal =
+        value?.asKind(kinds.StringLiteral) ??
+        value?.asKind(kinds.NoSubstitutionTemplateLiteral);
+      if (literal) return literal.getLiteralText();
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Find the return type of a class's `run`: its own method, its own arrow-function
+ * property, or — failing both — one it inherits from a base class. An inherited
+ * `run` that is only declared `abstract` (as on `Action` itself) doesn't count.
+ *
+ * @param classDecl - The class to inspect
+ * @param kinds - ts-morph's `SyntaxKind` enum (passed in because ts-morph is loaded lazily)
+ * @returns The (possibly `Promise`-wrapped) return type, or `undefined` if there is no usable `run`
+ */
+function getRunReturnType(
+  classDecl: ClassLike,
+  kinds: typeof SyntaxKind,
+): Type | undefined {
+  const method = classDecl.getMethod("run");
+  if (method) return method.getReturnType();
+
+  const prop = classDecl.getProperty("run");
+  if (prop) return prop.getType().getCallSignatures()[0]?.getReturnType();
+
+  // Inherited. A class declaration's type is its instance type; a class
+  // expression's is its constructor type, so step through to the instance.
+  const classType = classDecl.getType();
+  const instanceType =
+    classType.getConstructSignatures()[0]?.getReturnType() ?? classType;
+  const runSymbol = instanceType.getProperty("run");
+  if (!runSymbol) return undefined;
+
+  const declarations = runSymbol.getDeclarations();
+  const isAbstractOnly = declarations.every(
+    (d) =>
+      (
+        d.asKind(kinds.MethodDeclaration) ?? d.asKind(kinds.PropertyDeclaration)
+      )?.isAbstract() ?? false,
+  );
+  if (declarations.length === 0 || isAbstractOnly) return undefined;
+
+  return runSymbol
+    .getTypeAtLocation(classDecl)
+    .getCallSignatures()[0]
+    ?.getReturnType();
+}
+
 /**
  * Run the full ts-morph analysis to generate JSON Schema representations
  * of all Action return types.
@@ -362,46 +453,12 @@ export async function generateSwaggerSchemas(opts: {
     ];
 
     for (const classDecl of classes) {
-      // Check if class implements Action (has name property and run method)
-      const nameProperty = classDecl.getProperty("name");
-      const runMethod =
-        classDecl.getMethod("run") || classDecl.getProperty("run"); // run can be a property with arrow function
+      const actionName = getActionName(classDecl, ts.SyntaxKind);
+      if (!actionName) continue;
 
-      if (!nameProperty || !runMethod) continue;
-
-      // Get action name from the name property initializer
-      const nameInitializer = nameProperty.getInitializer();
-      if (!nameInitializer) continue;
-
-      let actionName = nameInitializer.getText();
-      // Remove quotes from string literal
-      actionName = actionName.replace(/^["'`]|["'`]$/g, "");
-
-      // Get return type of run method
-      let returnType: Type | undefined;
-
-      if (runMethod.getKind() === ts.SyntaxKind.MethodDeclaration) {
-        // It's a method
-        const method = classDecl.getMethod("run");
-        if (method) {
-          returnType = method.getReturnType();
-        }
-      } else {
-        // It's a property (arrow function)
-        const prop = classDecl.getProperty("run");
-        if (prop) {
-          const propType = prop.getType();
-          // Get the return type from the function type
-          const callSignatures = propType.getCallSignatures();
-          if (callSignatures.length > 0) {
-            returnType = callSignatures[0].getReturnType();
-          }
-        }
-      }
-
+      const returnType = getRunReturnType(classDecl, ts.SyntaxKind);
       if (returnType) {
-        const schema = typeToJsonSchema(returnType);
-        responseSchemas[actionName] = schema;
+        responseSchemas[actionName] = typeToJsonSchema(returnType);
       }
     }
   }
