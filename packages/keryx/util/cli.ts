@@ -127,6 +127,9 @@ export async function buildProgram(opts: {
       const { generateSwaggerSchemas, writeSchemasCache } = await import(
         "./swaggerSchemaGenerator"
       );
+      // Load the app's config so registered plugins are known: their action
+      // sources are scanned too, and they are part of the cache hash.
+      await api.loadConfig();
       const result = await generateSwaggerSchemas({
         rootDir: api.rootDir,
         packageDir: api.packageDir,

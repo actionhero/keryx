@@ -1,6 +1,9 @@
+import fs from "node:fs";
 import { mkdir } from "fs/promises";
 import path from "path";
-import type { Type } from "ts-morph";
+import type { SourceFile, Type } from "ts-morph";
+import type { KeryxPlugin } from "../classes/Plugin";
+import { config } from "../config";
 
 /** Directory (relative to the app root) holding build-time generated artifacts. */
 export const SCHEMA_CACHE_DIR = ".cache";
@@ -175,13 +178,22 @@ export function typeToJsonSchema(
 }
 
 /**
- * Compute a SHA256 hash of all TypeScript action source files.
- * Used to detect when actions have changed and the cache needs regeneration.
+ * Compute a SHA256 hash of all TypeScript action source files, plus the name and
+ * version of every registered plugin that contributes actions. Used to detect when
+ * actions have changed and the cache needs regeneration — upgrading a plugin can
+ * change its actions' return types without touching the app's `actions/` folder.
  *
  * @param rootDir - The application root directory containing the `actions/` folder
+ * @param plugins - Registered plugins. Defaults to `config.plugins`, which is only
+ *   populated once the app's config has been loaded (`api.loadConfig()` or
+ *   `api.initialize()`). Pass the same list the server will run with, or the hash
+ *   won't match at boot and the cache will be regenerated.
  * @returns Hex-encoded SHA256 hash string
  */
-export async function computeActionsHash(rootDir: string): Promise<string> {
+export async function computeActionsHash(
+  rootDir: string,
+  plugins: KeryxPlugin[] = config.plugins,
+): Promise<string> {
   const actionsDirs = [path.join(rootDir, "actions")];
   const glob = new Bun.Glob("**/*.ts");
   const hasher = new Bun.CryptoHasher("sha256");
@@ -196,7 +208,53 @@ export async function computeActionsHash(rootDir: string): Promise<string> {
       // Directory may not exist
     }
   }
+  for (const plugin of plugins) {
+    if (plugin.actions?.length) {
+      hasher.update(`plugin:${plugin.name}@${plugin.version}`);
+    }
+  }
   return hasher.digest("hex") as string;
+}
+
+/**
+ * Find the package directory of each registered plugin that contributes actions,
+ * so the generator can read the plugin's action sources. A plugin's `name` is
+ * resolved as a module specifier from `rootDir` (first-party plugins use their npm
+ * package name, e.g. `@keryxjs/csrf`), then we walk up to the nearest
+ * `package.json`. Plugins whose name doesn't resolve to a package are skipped —
+ * their actions will have an empty response schema.
+ *
+ * @param rootDir - The application root directory, used as the resolution base
+ * @param plugins - Registered plugins
+ * @returns Absolute package directories, deduplicated, in plugin order
+ */
+export function resolvePluginDirs(
+  rootDir: string,
+  plugins: KeryxPlugin[],
+): string[] {
+  const dirs: string[] = [];
+  for (const plugin of plugins) {
+    if (!plugin.actions?.length) continue;
+
+    let entry: string;
+    try {
+      entry = Bun.resolveSync(plugin.name, rootDir);
+    } catch {
+      continue;
+    }
+
+    let dir = path.dirname(entry);
+    while (!fs.existsSync(path.join(dir, "package.json"))) {
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    if (!fs.existsSync(path.join(dir, "package.json"))) continue;
+
+    const realDir = fs.realpathSync(dir);
+    if (!dirs.includes(realDir)) dirs.push(realDir);
+  }
+  return dirs;
 }
 
 /**
@@ -228,17 +286,27 @@ export async function loadCachedSchemas(rootDir: string): Promise<{
  * Run the full ts-morph analysis to generate JSON Schema representations
  * of all Action return types.
  *
- * @param opts - rootDir and packageDir paths for source file discovery
+ * Sources are read from three places, in increasing order of precedence:
+ * the framework (`packageDir`), each registered plugin's package, and the app
+ * (`rootDir`, excluding `node_modules`). When two classes declare the same action
+ * name, the higher-precedence one wins, so an app action that shadows a built-in
+ * (e.g. its own `status`) gets the schema of the class the server actually runs.
+ *
+ * @param opts - Source locations for discovery
  * @param opts.rootDir - The application root directory
  * @param opts.packageDir - The keryx framework package directory
+ * @param opts.plugins - Registered plugins whose packages should be scanned for
+ *   action classes. Defaults to `config.plugins` (populated once the app's config
+ *   is loaded). See {@link resolvePluginDirs} for how packages are located.
  * @returns Hash of action files and generated response schemas
  */
 export async function generateSwaggerSchemas(opts: {
   rootDir: string;
   packageDir: string;
+  plugins?: KeryxPlugin[];
 }): Promise<{ hash: string; responseSchemas: Record<string, JSONSchema> }> {
-  const { rootDir, packageDir } = opts;
-  const hash = await computeActionsHash(rootDir);
+  const { rootDir, packageDir, plugins = config.plugins } = opts;
+  const hash = await computeActionsHash(rootDir, plugins);
   const responseSchemas: Record<string, JSONSchema> = {};
 
   // Dynamic import so ts-morph is only loaded when actually generating
@@ -258,21 +326,40 @@ export async function generateSwaggerSchemas(opts: {
     },
   });
 
-  // Add all source files so types can be resolved across the codebase
-  project.addSourceFilesAtPaths(path.join(packageDir, "**/*.ts"));
-  if (rootDir !== packageDir) {
-    project.addSourceFilesAtPaths(path.join(rootDir, "**/*.ts"));
-  }
-  // Exclude test files
-  for (const sourceFile of project.getSourceFiles()) {
-    if (sourceFile.getFilePath().includes("__tests__")) {
-      project.removeSourceFile(sourceFile);
+  // Add all source files so types can be resolved across the codebase. Each
+  // group skips its own `node_modules` and tests. Precedence is recorded per
+  // file; a file reachable from more than one group keeps the highest.
+  const precedence = new Map<SourceFile, number>();
+  const addGroup = (dir: string, level: number) => {
+    const files = project.addSourceFilesAtPaths([
+      path.join(dir, "**/*.ts"),
+      `!${path.join(dir, "**/node_modules/**")}`,
+      `!${path.join(dir, "**/__tests__/**")}`,
+    ]);
+    for (const file of files) {
+      precedence.set(file, Math.max(level, precedence.get(file) ?? level));
     }
-  }
+  };
 
-  // Process each source file
-  for (const sourceFile of project.getSourceFiles()) {
-    const classes = sourceFile.getClasses();
+  addGroup(packageDir, 0);
+  for (const pluginDir of resolvePluginDirs(rootDir, plugins)) {
+    addGroup(pluginDir, 1);
+  }
+  addGroup(rootDir, 2);
+
+  // Lowest precedence first, so higher-precedence classes overwrite on collision.
+  // Array.prototype.sort is stable, so files at the same level keep their order.
+  const orderedFiles = [...precedence.keys()].sort(
+    (a, b) => (precedence.get(a) ?? 0) - (precedence.get(b) ?? 0),
+  );
+
+  for (const sourceFile of orderedFiles) {
+    // Include class expressions as well as declarations: plugins often build
+    // their action classes in a factory (`return class MyAction { ... }`).
+    const classes = [
+      ...sourceFile.getDescendantsOfKind(ts.SyntaxKind.ClassDeclaration),
+      ...sourceFile.getDescendantsOfKind(ts.SyntaxKind.ClassExpression),
+    ];
 
     for (const classDecl of classes) {
       // Check if class implements Action (has name property and run method)
@@ -288,7 +375,7 @@ export async function generateSwaggerSchemas(opts: {
 
       let actionName = nameInitializer.getText();
       // Remove quotes from string literal
-      actionName = actionName.replace(/^["']|["']$/g, "");
+      actionName = actionName.replace(/^["'`]|["'`]$/g, "");
 
       // Get return type of run method
       let returnType: Type | undefined;
