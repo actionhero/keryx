@@ -245,6 +245,14 @@ HTTP responses are automatically gzip-compressed when the client sends an `Accep
 | `compression.threshold` | `WEB_COMPRESSION_THRESHOLD` | `1024`     | Minimum response size in bytes to compress |
 | `compression.encodings` | —                           | `["gzip"]` | Supported encodings                        |
 
+#### Client IP
+
+| Key          | Env Var                  | Default | Description                                                                                    |
+| ------------ | ------------------------ | ------- | ---------------------------------------------------------------------------------------------- |
+| `trustProxy` | `WEB_SERVER_TRUST_PROXY` | `false` | Read the client IP from `X-Forwarded-For`: `true`, a hop count, or a comma-separated CIDR list |
+
+See the [Security guide](/guide/security#client-ip-behind-a-proxy) for details.
+
 #### Correlation IDs
 
 | Key                        | Env Var                          | Default          | Description                                                   |

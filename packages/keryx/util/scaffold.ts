@@ -108,11 +108,7 @@ export async function generateConfigFileContents(): Promise<
 
     // Rewrite relative imports to package imports
     content = content.replace(
-      /from ["']\.\.\/\.\.\/util\/config["']/g,
-      'from "keryx"',
-    );
-    content = content.replace(
-      /from ["']\.\.\/util\/config["']/g,
+      /from ["'](?:\.\.\/)+util\/(?:config|clientIp)["']/g,
       'from "keryx"',
     );
     content = content.replace(

@@ -73,6 +73,11 @@ export type {
   WebServer,
 } from "./servers/web";
 export { buildProgram } from "./util/cli";
+export {
+  parseTrustProxy,
+  resolveClientIp,
+  type TrustProxySetting,
+} from "./util/clientIp";
 export { deepMerge, deepMergeDefaults, loadFromEnvIfSet } from "./util/config";
 export { getValidTypes } from "./util/generate";
 export { globLoader, globModuleExports } from "./util/glob";

@@ -94,6 +94,14 @@ When static file serving is enabled, the server supports ETag-based caching and 
 | `staticFiles.cacheControl` | `WEB_SERVER_STATIC_CACHE_CONTROL` | `"public, max-age=3600"` | Cache-Control header for static files |
 | `staticFiles.etag`         | `WEB_SERVER_STATIC_ETAG`          | `true`                   | Enable ETag generation and 304s       |
 
+### Client IP
+
+`connection.identifier` (and the `ip` on `RequestContext`) is the TCP peer address unless `trustProxy` is set, in which case it's resolved from `X-Forwarded-For`. The OAuth registration limit, anonymous MCP limits, and `RateLimitMiddleware` all key on this IP. `resolveClientIp()` and `parseTrustProxy()` are exported from `keryx` if you need the same logic elsewhere.
+
+| Key          | Env Var                  | Default | What it does                                                                                  |
+| ------------ | ------------------------ | ------- | --------------------------------------------------------------------------------------------- |
+| `trustProxy` | `WEB_SERVER_TRUST_PROXY` | `false` | `true`, a hop count, or a CIDR list; see [Security](/guide/security#client-ip-behind-a-proxy) |
+
 ### Correlation IDs
 
 Every request is assigned a correlation ID (UUID) for distributed tracing. The ID is available on `connection.correlationId` and returned in the `X-Request-Id` response header. If a reverse proxy or upstream service sends an `X-Request-Id` header, the server can trust and propagate it instead of generating a new one.
