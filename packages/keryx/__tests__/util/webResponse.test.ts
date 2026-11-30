@@ -10,6 +10,7 @@ import {
   buildHeaders,
   buildResponse,
   EOL,
+  errorStatus,
   getSecurityHeaders,
 } from "../../util/webResponse";
 import { HOOK_TIMEOUT } from "../setup";
@@ -334,6 +335,89 @@ describe("buildError", () => {
       );
     } finally {
       conn.destroy();
+    }
+  });
+});
+
+describe("buildErrorPayload details", () => {
+  test("includes details when the error has them", () => {
+    const issues = [
+      { path: "participants.2.name", code: "too_small", message: "Too small" },
+    ];
+    const err = new TypedError({
+      message: "Too small",
+      type: ErrorType.CONNECTION_ACTION_PARAM_REQUIRED,
+      key: "participants",
+      details: { issues },
+    });
+    const payload = buildErrorPayload(err) as Record<string, unknown>;
+    expect(payload.details).toEqual({ issues });
+  });
+
+  test("omits details when the error has none", () => {
+    const err = new TypedError({
+      message: "boom",
+      type: ErrorType.CONNECTION_ACTION_RUN,
+    });
+    const payload = buildErrorPayload(err) as Record<string, unknown>;
+    expect("details" in payload).toBe(false);
+  });
+});
+
+describe("errorStatus", () => {
+  test("uses the framework default for the type", () => {
+    const err = (type: ErrorType) => new TypedError({ message: "x", type });
+    expect(errorStatus(err(ErrorType.CONNECTION_ACTION_PARAM_REQUIRED))).toBe(
+      406,
+    );
+    expect(errorStatus(err(ErrorType.FORBIDDEN))).toBe(403);
+    expect(errorStatus(err(ErrorType.CONFLICT))).toBe(409);
+    expect(errorStatus(err(ErrorType.NOT_FOUND))).toBe(404);
+  });
+
+  test("config.server.web.errorStatusCodes overrides the default per type", () => {
+    const original = config.server.web.errorStatusCodes;
+    config.server.web.errorStatusCodes = {
+      [ErrorType.CONNECTION_ACTION_PARAM_REQUIRED]: 422,
+    };
+    try {
+      expect(
+        errorStatus(
+          new TypedError({
+            message: "x",
+            type: ErrorType.CONNECTION_ACTION_PARAM_REQUIRED,
+          }),
+        ),
+      ).toBe(422);
+      // Types without an override keep their default
+      expect(
+        errorStatus(
+          new TypedError({
+            message: "x",
+            type: ErrorType.CONNECTION_ACTION_RUN,
+          }),
+        ),
+      ).toBe(500);
+    } finally {
+      config.server.web.errorStatusCodes = original;
+    }
+  });
+
+  test("an error's own status wins over the config and the default", () => {
+    const original = config.server.web.errorStatusCodes;
+    config.server.web.errorStatusCodes = { [ErrorType.CONFLICT]: 400 };
+    try {
+      expect(
+        errorStatus(
+          new TypedError({
+            message: "x",
+            type: ErrorType.CONFLICT,
+            status: 412,
+          }),
+        ),
+      ).toBe(412);
+    } finally {
+      config.server.web.errorStatusCodes = original;
     }
   });
 });

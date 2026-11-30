@@ -8,21 +8,29 @@ import { toMarkdown } from "./toMarkdown";
 
 /**
  * The `CallToolResult` for a failed action. Errors are always JSON, whatever the
- * action's `mcp.responseFormat`, so an agent can parse them reliably.
+ * action's `mcp.responseFormat`, so an agent can parse them reliably. The same
+ * object is sent as text and as `structuredContent`: `{ error, type, key?, details? }`.
+ * For a params validation failure, `details.issues` lists every invalid argument
+ * (path, Zod code, message), so an agent can fix them all in one retry.
  *
- * @param error - The error's message and, when known, its `ErrorType`.
+ * @param error - The error's message and, when known, its `ErrorType`, the first
+ *   invalid param's `key`, and structured `details`.
  */
 export function toolErrorResult(error: {
   message: string;
   type?: string;
+  key?: string;
+  details?: Record<string, unknown>;
 }): CallToolResult {
+  const body: Record<string, unknown> = {
+    error: error.message,
+    type: error.type,
+    ...(error.key !== undefined ? { key: error.key } : {}),
+    ...(error.details !== undefined ? { details: error.details } : {}),
+  };
   return {
-    content: [
-      {
-        type: "text" as const,
-        text: JSON.stringify({ error: error.message, type: error.type }),
-      },
-    ],
+    content: [{ type: "text" as const, text: JSON.stringify(body) }],
+    structuredContent: body,
     isError: true,
   };
 }

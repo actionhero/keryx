@@ -213,6 +213,9 @@ Example JSON output:
 | `allowedHeaders`       | `WEB_SERVER_ALLOWED_HEADERS`         | `"Content-Type"`                                 |
 | `includeStackInErrors` | `WEB_SERVER_INCLUDE_STACK_IN_ERRORS` | `true` (dev) / `false` (prod)                    |
 | `theme`                | `WEB_SERVER_THEME`                   | `""`                                             |
+| `errorStatusCodes`     | —                                    | `{}` (framework defaults)                        |
+
+`errorStatusCodes` maps an `ErrorType` to the HTTP status to send for it, merged over the framework's `ErrorStatusCodes`. Set it in your app's config, e.g. `{ [ErrorType.CONNECTION_ACTION_PARAM_REQUIRED]: 422 }`. See [Choosing status codes](./actions.md#choosing-status-codes).
 
 `theme` is an optional path (relative to your app's root, or absolute) to a stylesheet that Keryx compiles once at boot and inlines into every framework-rendered HTML surface — the [OAuth authorization page](./mcp.md#oauth-templates) and [MCP App shells](./mcp-apps.md). It accepts a `.css` file (bundled through `bun build`, so `@import`s resolve) or a `.ts`/`.js` entrypoint that default-exports a CSS string (compute the CSS from your design tokens). `.scss`/`.sass` are not compiled natively — precompile them to `.css` first. The value is cached at boot, so restart to pick up changes.
 

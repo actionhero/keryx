@@ -49,7 +49,7 @@ The built-in `status` action also sets [`tracing = false`](#opting-out-of-tracin
 
 ## Input Validation
 
-Inputs use [Zod](https://zod.dev) schemas. If validation fails, the client gets a `406` with the validation errors — you don't need to write any error handling for bad inputs.
+Inputs use [Zod](https://zod.dev) schemas. If validation fails, the client gets a `406` with the validation errors — you don't need to write any error handling for bad inputs. (Want `422` instead? See [Choosing status codes](#choosing-status-codes).)
 
 ```ts
 inputs = z.object({
@@ -62,6 +62,30 @@ inputs = z.object({
 });
 ```
 
+### Validation Errors
+
+Every invalid field is reported at once, so a form can show all of its errors after one submit and an agent can fix every bad argument in one retry. `message`, `key`, and `value` describe the first problem (as they always have), and `details.issues` lists all of them with their full path and Zod issue `code`:
+
+```json
+{
+  "error": {
+    "message": "Too small: expected string to have >=3 characters",
+    "type": "CONNECTION_ACTION_PARAM_REQUIRED",
+    "key": "name",
+    "value": "ab",
+    "details": {
+      "issues": [
+        { "path": "name", "code": "too_small", "message": "Too small: expected string to have >=3 characters" },
+        { "path": "participants.2.name", "code": "too_small", "message": "Too small: expected string to have >=1 characters" },
+        { "path": "password", "code": "too_small", "message": "Too small: expected string to have >=8 characters", "secret": true }
+      ]
+    }
+  }
+}
+```
+
+A missing field gets the message `Missing required param: <path>`. Branch on `code` (`too_small`, `invalid_type`, `invalid_format`, …), not on the message text, if you want to localize. The same `details` show up in WebSocket error messages and in MCP tool errors (as `structuredContent`).
+
 ### Secret Fields
 
 You can mark sensitive fields with the `secret()` wrapper so they're redacted as `[[secret]]` in logs. Don't log passwords — use this:
@@ -73,6 +97,8 @@ inputs = z.object({
   password: secret(z.string().min(8)),
 });
 ```
+
+A secret field's value is never echoed back in a validation error either: `value` is left out, and its issue is marked `secret: true`.
 
 ### Type Helpers
 
@@ -321,6 +347,60 @@ throw new TypedError({
 ```
 
 Some common mappings: `CONNECTION_ACTION_PARAM_VALIDATION` → 406, `CONNECTION_SESSION_NOT_FOUND` → 401, `CONNECTION_ACTION_NOT_FOUND` → 404, `CONNECTION_RATE_LIMITED` → 429.
+
+For the outcomes an action usually means, use the action-level types instead of borrowing a framework one:
+
+| `ErrorType`  | Status | Use it when                                                     |
+| ------------ | ------ | --------------------------------------------------------------- |
+| `FORBIDDEN`  | 403    | The caller is signed in but isn't allowed to do this            |
+| `CONFLICT`   | 409    | The request clashes with current state: a taken username, a stale version |
+| `NOT_FOUND`  | 404    | The thing the action was asked about doesn't exist ("no such play") |
+
+`CONNECTION_ACTION_NOT_FOUND` means "no such action". Don't reuse it for a missing record; your logs and clients will thank you.
+
+Pass `details` to send structured data to the client alongside the message. It's returned as-is over HTTP, WebSocket, and MCP, so keep secrets out of it:
+
+```ts
+throw new TypedError({
+  message: "That username is taken",
+  type: ErrorType.CONFLICT,
+  details: { field: "username" },
+});
+```
+
+### Choosing Status Codes
+
+The defaults live in `ErrorStatusCodes`. Override them per type in `config.server.web.errorStatusCodes`, which is merged over the defaults. For example, to answer invalid params with `422` instead of `406`:
+
+```ts
+// config/index.ts
+import { ErrorType } from "keryx";
+
+export default {
+  server: {
+    web: {
+      errorStatusCodes: {
+        [ErrorType.CONNECTION_ACTION_PARAM_REQUIRED]: 422,
+        [ErrorType.CONNECTION_ACTION_PARAM_DEFAULT]: 422,
+        [ErrorType.CONNECTION_ACTION_PARAM_VALIDATION]: 422,
+        [ErrorType.CONNECTION_ACTION_PARAM_FORMATTING]: 422,
+      },
+    },
+  },
+};
+```
+
+For a one-off, give the error its own `status`. It wins over both the config and the defaults:
+
+```ts
+throw new TypedError({
+  message: "Payment required",
+  type: ErrorType.FORBIDDEN,
+  status: 402,
+});
+```
+
+`errorStatus(error)` returns the status Keryx will send for an error, if you need it in middleware or a plugin.
 
 ## Registration
 

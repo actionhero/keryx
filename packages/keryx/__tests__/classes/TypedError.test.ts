@@ -20,6 +20,26 @@ describe("TypedError", () => {
     expect(err.value).toBe("not-an-email");
   });
 
+  test("construction preserves details and status", () => {
+    const err = new TypedError({
+      message: "username taken",
+      type: ErrorType.CONFLICT,
+      details: { field: "username" },
+      status: 422,
+    });
+    expect(err.details).toEqual({ field: "username" });
+    expect(err.status).toBe(422);
+  });
+
+  test("details and status are absent when omitted", () => {
+    const err = new TypedError({
+      message: "test",
+      type: ErrorType.CONNECTION_SERVER_ERROR,
+    });
+    expect(err.details).toBeUndefined();
+    expect(err.status).toBeUndefined();
+  });
+
   test("extends Error", () => {
     const err = new TypedError({
       message: "test",
@@ -80,6 +100,9 @@ describe("TypedError", () => {
       403,
     );
     expect(ErrorStatusCodes[ErrorType.CONNECTION_CHANNEL_VALIDATION]).toBe(400);
+    expect(ErrorStatusCodes[ErrorType.FORBIDDEN]).toBe(403);
+    expect(ErrorStatusCodes[ErrorType.CONFLICT]).toBe(409);
+    expect(ErrorStatusCodes[ErrorType.NOT_FOUND]).toBe(404);
 
     // Every ErrorType has a mapping
     for (const type of Object.values(ErrorType)) {

@@ -44,7 +44,13 @@ export { LogLevel } from "./classes/Logger";
 export { McpUrlElicitationRequiredError } from "./classes/McpUrlElicitationRequiredError";
 export type { KeryxPlugin, PluginGenerator } from "./classes/Plugin";
 export { SSEResponse, StreamingResponse } from "./classes/StreamingResponse";
-export { ErrorStatusCodes, ErrorType, TypedError } from "./classes/TypedError";
+export {
+  ErrorStatusCodes,
+  ErrorType,
+  TypedError,
+  type TypedErrorArgs,
+  type ValidationIssue,
+} from "./classes/TypedError";
 export { UIResponse } from "./classes/UIResponse";
 export type { KeryxConfig } from "./config";
 export type { OnEnqueueHook } from "./initializers/actionts";
@@ -98,8 +104,10 @@ export {
 export { toMarkdown } from "./util/toMarkdown";
 export type { DbOrTransaction, Transaction } from "./util/transaction";
 export { assertDatabaseEnabled, withTransaction } from "./util/transaction";
+export { errorStatus } from "./util/webResponse";
 export {
   isSecret,
+  isSecretPath,
   paginationInputs,
   secret,
   zBooleanFromString,

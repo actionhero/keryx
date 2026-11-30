@@ -122,7 +122,7 @@ Keryx checks the client's `initialize` capabilities **before** sending `elicitat
 | `elicitation: {}`                    | allowed (form only) | throws      |
 | `elicitation: { form: {}, url: {} }` | allowed             | allowed     |
 
-A missing capability becomes a normal failed tool result (`isError: true`) with a structured `{ error, type }` payload. Catch it in the action if you want a softer message.
+A missing capability becomes a normal failed tool result (`isError: true`) with a structured `{ error, type }` payload (the same object is in `structuredContent`). Catch it in the action if you want a softer message.
 
 The in-flight action timeout still applies. Elicitation is aborted when that timeout fires.
 

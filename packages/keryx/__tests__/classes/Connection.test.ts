@@ -3,8 +3,13 @@ import { z } from "zod";
 import { api, CONNECTION_TYPE, Connection, logger } from "../../api";
 import { Action, type ActionMiddleware } from "../../classes/Action";
 import { LogFormat, LogLevel } from "../../classes/Logger";
-import { ErrorType, TypedError } from "../../classes/TypedError";
+import {
+  ErrorType,
+  TypedError,
+  type ValidationIssue,
+} from "../../classes/TypedError";
 import { config } from "../../config";
+import { secret } from "../../util/zodMixins";
 import { useTestServer } from "./../setup";
 
 class SlowAction extends Action {
@@ -983,5 +988,100 @@ describe("action lifecycle hooks (api.hooks.actions.beforeAct / afterAct)", () =
     const { error } = await conn.act("test:echo", {}); // missing required `val`
     expect(error).toBeDefined();
     expect(fired).toBe(0);
+  });
+});
+
+describe("param validation errors", () => {
+  class ValidationAction extends Action {
+    constructor() {
+      super({
+        name: "test:validation",
+        description: "Has several fields to fail validation on",
+        inputs: z.object({
+          name: z.string().min(3),
+          email: z.email(),
+          password: secret(z.string().min(8)),
+          participants: z
+            .array(z.object({ name: z.string().min(1) }))
+            .optional(),
+        }),
+      });
+    }
+
+    async run() {
+      return { ok: true };
+    }
+  }
+
+  beforeAll(() => {
+    api.actions.actions.push(new ValidationAction());
+  });
+
+  afterAll(() => {
+    api.actions.actions = api.actions.actions.filter(
+      (a: Action) => a.name !== "test:validation",
+    );
+  });
+
+  test("reports every issue with its full path and Zod code", async () => {
+    const conn = new Connection(CONNECTION_TYPE.WEB, "test-validation-all");
+    const { error } = await conn.act("test:validation", {
+      name: "ab",
+      email: "not-an-email",
+      password: "short",
+      participants: [{ name: "ok" }, { name: "fine" }, { name: "" }],
+    });
+    conn.destroy();
+
+    expect(error?.type).toBe(ErrorType.CONNECTION_ACTION_PARAM_REQUIRED);
+    // The first issue still drives message / key / value
+    expect(error?.key).toBe("name");
+    expect(error?.value).toBe("ab");
+
+    const issues = error?.details?.issues as ValidationIssue[];
+    expect(issues.map((i) => [i.path, i.code])).toEqual([
+      ["name", "too_small"],
+      ["email", "invalid_format"],
+      ["password", "too_small"],
+      ["participants.2.name", "too_small"],
+    ]);
+    expect(error?.message).toBe(issues[0].message);
+    for (const issue of issues) expect(issue.message).toBeString();
+  });
+
+  test("marks secret params and never echoes their values", async () => {
+    const conn = new Connection(CONNECTION_TYPE.WEB, "test-validation-secret");
+    const { error } = await conn.act("test:validation", {
+      name: "abc",
+      email: "a@example.com",
+      password: "hunter2",
+    });
+    conn.destroy();
+
+    expect(error?.key).toBe("password");
+    expect(error?.value).toBeUndefined();
+    const issues = error?.details?.issues as ValidationIssue[];
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ path: "password", secret: true });
+    expect(JSON.stringify(error?.details)).not.toContain("hunter2");
+  });
+
+  test("names each missing field, including nested ones", async () => {
+    const conn = new Connection(CONNECTION_TYPE.WEB, "test-validation-missing");
+    const { error } = await conn.act("test:validation", {
+      participants: [{}],
+    });
+    conn.destroy();
+
+    expect(error?.message).toBe("Missing required param: name");
+    expect(error?.key).toBe("name");
+    const issues = error?.details?.issues as ValidationIssue[];
+    expect(issues.map((i) => i.message)).toEqual([
+      "Missing required param: name",
+      "Missing required param: email",
+      "Missing required param: password",
+      "Missing required param: participants.0.name",
+    ]);
+    expect(issues.every((i) => i.code === "invalid_type")).toBe(true);
   });
 });

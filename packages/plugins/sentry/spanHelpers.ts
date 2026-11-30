@@ -139,7 +139,13 @@ export function truncateSql(sqlText: string, max = 1000): string {
 /** Map an error to the HTTP status Keryx would return for it. */
 export function httpStatusForError(error: unknown): number {
   if (error instanceof TypedError) {
-    return ErrorStatusCodes[error.type] ?? 500;
+    // Mirrors keryx's `errorStatus()`, inlined so older keryx versions still work.
+    return (
+      error.status ??
+      config.server.web.errorStatusCodes?.[error.type] ??
+      ErrorStatusCodes[error.type] ??
+      500
+    );
   }
   return 500;
 }

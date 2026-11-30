@@ -5,6 +5,11 @@ import { z } from "zod";
 import type { Status } from "../../actions/status";
 import { type ActionResponse, api, config } from "../../api";
 import { type Action, HTTP_METHOD } from "../../classes/Action";
+import {
+  ErrorType,
+  TypedError,
+  type ValidationIssue,
+} from "../../classes/TypedError";
 import { shouldWarnStackLeak } from "../../util/webStackLeakWarning";
 import { useTestServer } from "./../setup";
 
@@ -475,6 +480,127 @@ describe("rate limit response headers", () => {
     expect(headers["X-RateLimit-Reset"]).toBeUndefined();
     expect(headers["Retry-After"]).toBeUndefined();
     connection.destroy();
+  });
+});
+
+describe("error statuses and details", () => {
+  const throwing = (slug: string, error: () => TypedError) =>
+    ({
+      name: `test:errors:${slug}`,
+      inputs: z.object({}),
+      web: { route: `/test/errors/${slug}`, method: HTTP_METHOD.GET },
+      run: async () => {
+        throw error();
+      },
+    }) as unknown as Action;
+
+  beforeAll(() => {
+    api.actions.actions.push(
+      {
+        name: "test:errors:validate",
+        inputs: z.object({
+          name: z.string().min(3),
+          tags: z.array(z.string().min(2)),
+        }),
+        web: { route: "/test/errors/validate", method: HTTP_METHOD.POST },
+        run: async () => ({ ok: true }),
+      } as unknown as Action,
+      throwing(
+        "forbidden",
+        () => new TypedError({ message: "no", type: ErrorType.FORBIDDEN }),
+      ),
+      throwing(
+        "conflict",
+        () =>
+          new TypedError({
+            message: "username taken",
+            type: ErrorType.CONFLICT,
+            details: { field: "username" },
+          }),
+      ),
+      throwing(
+        "not-found",
+        () =>
+          new TypedError({
+            message: "no such play",
+            type: ErrorType.NOT_FOUND,
+          }),
+      ),
+      throwing(
+        "teapot",
+        () =>
+          new TypedError({
+            message: "short and stout",
+            type: ErrorType.CONNECTION_ACTION_RUN,
+            status: 418,
+          }),
+      ),
+    );
+  });
+
+  afterAll(() => {
+    api.actions.actions = api.actions.actions.filter(
+      (a) => !a.name.startsWith("test:errors:"),
+    );
+  });
+
+  const postInvalid = () =>
+    fetch(getUrl() + "/api/test/errors/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "ab", tags: ["ok", "x", "y"] }),
+    });
+
+  test("validation failures return 406 and list every issue by default", async () => {
+    const res = await postInvalid();
+    expect(res.status).toBe(406);
+    const body = (await res.json()) as ActionResponse<Action>;
+    expect(body.error?.key).toBe("name");
+    expect(body.error?.value).toBe("ab");
+    const issues = body.error?.details?.issues as ValidationIssue[];
+    expect(issues.map((i) => [i.path, i.code])).toEqual([
+      ["name", "too_small"],
+      ["tags.1", "too_small"],
+      ["tags.2", "too_small"],
+    ]);
+  });
+
+  test("config.server.web.errorStatusCodes changes the status for a type", async () => {
+    const original = config.server.web.errorStatusCodes;
+    config.server.web.errorStatusCodes = {
+      [ErrorType.CONNECTION_ACTION_PARAM_REQUIRED]: 422,
+    };
+    try {
+      const res = await postInvalid();
+      expect(res.status).toBe(422);
+    } finally {
+      config.server.web.errorStatusCodes = original;
+    }
+  });
+
+  test("action-level error types map to 403, 409, and 404", async () => {
+    const forbidden = await fetch(getUrl() + "/api/test/errors/forbidden");
+    expect(forbidden.status).toBe(403);
+    expect(
+      ((await forbidden.json()) as ActionResponse<Action>).error?.type,
+    ).toBe(ErrorType.FORBIDDEN);
+
+    const conflict = await fetch(getUrl() + "/api/test/errors/conflict");
+    expect(conflict.status).toBe(409);
+    expect(
+      ((await conflict.json()) as ActionResponse<Action>).error?.details,
+    ).toEqual({ field: "username" });
+
+    const notFound = await fetch(getUrl() + "/api/test/errors/not-found");
+    expect(notFound.status).toBe(404);
+    expect(
+      ((await notFound.json()) as ActionResponse<Action>).error?.type,
+    ).toBe(ErrorType.NOT_FOUND);
+  });
+
+  test("a TypedError's own status overrides the table", async () => {
+    const res = await fetch(getUrl() + "/api/test/errors/teapot");
+    expect(res.status).toBe(418);
   });
 });
 

@@ -13,6 +13,7 @@ import {
 } from "keryx";
 import { z } from "zod";
 import { sentryPlugin } from "..";
+import { httpStatusForError } from "../spanHelpers";
 import { instrumentLogger } from "../telemetry";
 import { HOOK_TIMEOUT, serverUrl } from "./setup";
 
@@ -1065,6 +1066,40 @@ describe("sentry logger instrumentation", () => {
       expect(isWrapped()).toBe(false);
     } finally {
       logger.log = original;
+    }
+  });
+});
+
+describe("httpStatusForError", () => {
+  test("uses the framework default for the error type", () => {
+    expect(
+      httpStatusForError(
+        new TypedError({ message: "x", type: ErrorType.CONFLICT }),
+      ),
+    ).toBe(409);
+    expect(httpStatusForError(new Error("boom"))).toBe(500);
+  });
+
+  test("honors config.server.web.errorStatusCodes and a per-error status", () => {
+    const original = config.server.web.errorStatusCodes;
+    config.server.web.errorStatusCodes = {
+      [ErrorType.CONNECTION_ACTION_PARAM_REQUIRED]: 422,
+    };
+    try {
+      const validation = new TypedError({
+        message: "bad",
+        type: ErrorType.CONNECTION_ACTION_PARAM_REQUIRED,
+      });
+      expect(httpStatusForError(validation)).toBe(422);
+
+      const oneOff = new TypedError({
+        message: "teapot",
+        type: ErrorType.CONNECTION_ACTION_RUN,
+        status: 418,
+      });
+      expect(httpStatusForError(oneOff)).toBe(418);
+    } finally {
+      config.server.web.errorStatusCodes = original;
     }
   });
 });

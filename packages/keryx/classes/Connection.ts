@@ -14,11 +14,11 @@ import {
   type McpFormElicitationResult,
   type McpUrlElicitationResult,
 } from "../util/mcpElicitation";
-import { isSecret } from "../util/zodMixins";
+import { isSecret, isSecretPath } from "../util/zodMixins";
 import type { Action, ActionParams } from "./Action";
 import { LogFormat } from "./Logger";
 import { StreamingResponse } from "./StreamingResponse";
-import { ErrorType, TypedError } from "./TypedError";
+import { ErrorType, TypedError, type ValidationIssue } from "./TypedError";
 import { UIResponse } from "./UIResponse";
 
 /**
@@ -590,23 +590,11 @@ export class Connection<
       try {
         const result = await (action.inputs as any).safeParseAsync(params);
         if (!result.success) {
-          // Get the first validation error (Zod v4 uses .issues instead of .errors)
-          const firstError = result.error.issues[0];
-          const key = firstError.path[0];
-          const value = params[key];
-          let message = firstError.message;
-          // Zod v4: detect missing required param (code: "invalid_type" with undefined input)
-          const isMissingRequired =
-            firstError.code === "invalid_type" && value === undefined;
-          if (isMissingRequired) {
-            message = `Missing required param: ${key}`;
-          }
-          throw new TypedError({
-            message,
-            type: ErrorType.CONNECTION_ACTION_PARAM_REQUIRED,
-            key,
-            value,
-          });
+          throw validationError(
+            action.inputs as z.ZodType,
+            params,
+            result.error.issues,
+          );
         }
         return result.data as ActionParams<Action>;
       } catch (e) {
@@ -684,6 +672,57 @@ function logAction(opts: {
       `${messagePrefix} ${opts.actionName} (${opts.duration}ms) ${opts.method.length > 0 ? `[${opts.method}]` : ""} ${opts.identifier}${opts.url.length > 0 ? `(${opts.url})` : ""}${correlationIdTag} ${opts.error ? opts.error : ""} ${loggingParams} ${errorStack}`,
     );
   }
+}
+
+/**
+ * Build the `TypedError` for a failed params validation. `message`, `key`, and `value`
+ * describe the first issue (as they always have); `details.issues` lists every issue
+ * with its full dot-joined path and Zod code. Values of `secret()` fields are never
+ * included: the top-level `value` is omitted and the issue is marked `secret: true`.
+ */
+function validationError(
+  schema: z.ZodType,
+  params: Record<string, unknown>,
+  zodIssues: z.core.$ZodIssue[],
+): TypedError {
+  const issues: ValidationIssue[] = zodIssues.map((issue) => {
+    const path = issue.path.map(String).join(".");
+    const secret = isSecretPath(schema, issue.path);
+    return {
+      path,
+      code: issue.code,
+      message: isMissing(issue, params)
+        ? `Missing required param: ${path}`
+        : issue.message,
+      ...(secret ? { secret: true } : {}),
+    };
+  });
+
+  const first = zodIssues[0];
+  const key = first.path.length > 0 ? String(first.path[0]) : undefined;
+  const value = key === undefined || issues[0].secret ? undefined : params[key];
+
+  return new TypedError({
+    message: issues[0].message,
+    type: ErrorType.CONNECTION_ACTION_PARAM_REQUIRED,
+    key,
+    value,
+    details: { issues },
+  });
+}
+
+/** Zod v4 reports a missing field as `invalid_type` with nothing at its path. */
+function isMissing(
+  issue: z.core.$ZodIssue,
+  params: Record<string, unknown>,
+): boolean {
+  if (issue.code !== "invalid_type") return false;
+  let current: unknown = params;
+  for (const segment of issue.path) {
+    if (current === null || typeof current !== "object") return true;
+    current = (current as Record<PropertyKey, unknown>)[segment];
+  }
+  return current === undefined;
 }
 
 const REDACTED = "[[secret]]" as const;

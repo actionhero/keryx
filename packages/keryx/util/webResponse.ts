@@ -1,6 +1,6 @@
 import type { Connection } from "../classes/Connection";
 import { StreamingResponse } from "../classes/StreamingResponse";
-import { TypedError } from "../classes/TypedError";
+import { ErrorStatusCodes, type TypedError } from "../classes/TypedError";
 import { config } from "../config";
 import { buildCorsHeaders } from "../util/http";
 
@@ -113,6 +113,31 @@ export function buildError(
   );
 }
 
+/**
+ * The HTTP status to return for an error. In order of precedence: the error's own
+ * `status`, then `config.server.web.errorStatusCodes[error.type]`, then the
+ * framework default in `ErrorStatusCodes`, then 500.
+ *
+ * @param error - The error to resolve a status for.
+ * @returns An HTTP status code.
+ */
+export function errorStatus(error: TypedError): number {
+  return (
+    error.status ??
+    config.server.web.errorStatusCodes?.[error.type] ??
+    ErrorStatusCodes[error.type] ??
+    500
+  );
+}
+
+/**
+ * The JSON error body sent to HTTP and WebSocket clients: `message`, `type`, `timestamp`,
+ * and, when set, `key`/`value` (the first invalid param), `details` (for validation
+ * failures, `{ issues }` listing every invalid field), and `stack` (when
+ * `config.server.web.includeStackInErrors` is on).
+ *
+ * @param error - The error to serialize.
+ */
 export function buildErrorPayload(error: TypedError) {
   return {
     message: error.message,
@@ -120,6 +145,7 @@ export function buildErrorPayload(error: TypedError) {
     timestamp: new Date().getTime(),
     key: error.key !== undefined ? error.key : undefined,
     value: error.value !== undefined ? error.value : undefined,
+    ...(error.details !== undefined ? { details: error.details } : {}),
     ...(config.server.web.includeStackInErrors ? { stack: error.stack } : {}),
   };
 }
