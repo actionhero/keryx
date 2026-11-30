@@ -138,6 +138,8 @@ server {
 }
 ```
 
+With nginx in front, set `WEB_SERVER_TRUST_PROXY=1` so rate limits and logs see the visitor's IP from `X-Forwarded-For` rather than nginx's. See [Client IP Behind a Proxy](/guide/security#client-ip-behind-a-proxy).
+
 Make sure to include the WebSocket upgrade headers — without them, WebSocket connections and MCP Streamable HTTP transport will fail.
 
 ## Scaling

@@ -24,7 +24,7 @@ export class UserCreate implements Action {
 }
 ```
 
-The middleware identifies clients by user ID (if authenticated) or IP address (if not), and applies different limits to each:
+The middleware identifies clients by user ID (if authenticated) or IP address (if not), and applies different limits to each. Behind a load balancer or reverse proxy, set `WEB_SERVER_TRUST_PROXY` so the IP is the visitor's, not the proxy's. Otherwise every anonymous visitor shares one bucket. See [Client IP Behind a Proxy](#client-ip-behind-a-proxy).
 
 | Config Key             | Env Var                   | Default       | Description                          |
 | ---------------------- | ------------------------- | ------------- | ------------------------------------ |
@@ -198,6 +198,27 @@ By default, `oauthTrustProxy` is `false` and forwarded headers are ignored — o
 
 For most production deployments, set `APPLICATION_URL` to your canonical external URL — it takes precedence over any forwarded headers and is the safest configuration regardless of `oauthTrustProxy`.
 
+## Client IP Behind a Proxy
+
+By default, the client IP (`connection.identifier`, the `ip` passed to request hooks, IP-keyed rate limits, and log lines) is the address of the TCP peer. Behind a load balancer or reverse proxy (nginx, Render, Fly, Heroku, Cloudflare), that peer is the proxy, so every visitor looks like the same client.
+
+Set `trustProxy` to read the client IP from `X-Forwarded-For` instead. Each proxy appends the address it received the request from to the right of that header, so anything to the left of your own proxies may have been written by the client. Keryx only reads as far left as you tell it to trust:
+
+| Value                   | Env Var example                         | Client IP                                                                                                                                                              |
+| ----------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `false` (default)       | `WEB_SERVER_TRUST_PROXY=false`          | The TCP peer address; `X-Forwarded-For` is ignored                                                                                                                     |
+| `true`                  | `WEB_SERVER_TRUST_PROXY=true`           | The right-most `X-Forwarded-For` entry (one proxy in front of the server)                                                                                              |
+| a hop count `n`         | `WEB_SERVER_TRUST_PROXY=2`              | The `n`th `X-Forwarded-For` entry from the right (`n` proxies in a chain, such as a CDN plus a load balancer)                                                          |
+| a list of IPs and CIDRs | `WEB_SERVER_TRUST_PROXY=10.0.0.0/8,::1` | Walks right to left, skipping addresses in these ranges; the first address outside them is the client. `X-Forwarded-For` is ignored unless the TCP peer is in the list |
+
+If the header is missing or the selected entry isn't a valid IP address, Keryx falls back to the TCP peer address. Ports (`203.0.113.5:4711`, `[2001:db8::1]:443`) are stripped.
+
+With `true`, a client that sends `X-Forwarded-For: 1.1.1.1` through your proxy arrives as `1.1.1.1, <real IP>`, and Keryx still picks the real IP. Set the hop count to the number of proxies you run: a count that's too high lets clients choose their own IP. Only enable this when the server can't be reached except through those proxies.
+
+| Config Key   | Env Var                  | Default | Description                                                     |
+| ------------ | ------------------------ | ------- | --------------------------------------------------------------- |
+| `trustProxy` | `WEB_SERVER_TRUST_PROXY` | `false` | How far to trust `X-Forwarded-For` when resolving the client IP |
+
 ## Correlation IDs
 
 When a reverse proxy or load balancer sets a correlation ID header (e.g. `X-Request-Id`), the server can propagate it through the stack for distributed tracing. Enable this by setting `trustProxy` to `true` — the server will read the configured header from the incoming request and echo it back in the response. If the header is not present on a request, no correlation ID is set.
@@ -238,6 +259,9 @@ APPLICATION_URL=https://yourapp.com
 
 # Trust proxy — only enable behind a reverse proxy that strips client X-Forwarded-* headers
 # MCP_OAUTH_TRUST_PROXY=true
+
+# Client IP — read X-Forwarded-For when behind a load balancer (hop count or CIDR list)
+# WEB_SERVER_TRUST_PROXY=1
 
 # CORS — restrict to your domain
 WEB_SERVER_ALLOWED_ORIGINS=https://yourapp.com

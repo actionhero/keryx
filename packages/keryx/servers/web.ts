@@ -10,6 +10,7 @@ import { ErrorStatusCodes, ErrorType, TypedError } from "../classes/TypedError";
 import { config } from "../config";
 import type { PubSubMessage } from "../initializers/pubsub";
 import { ansi } from "../util/ansi";
+import { resolveClientIp } from "../util/clientIp";
 import { isOriginAllowed } from "../util/http";
 import { verifyBasicAuth } from "../util/webBasicAuth";
 import { compressResponse } from "../util/webCompression";
@@ -42,7 +43,11 @@ import {
  * `afterRequest` to pick up.
  */
 export interface RequestContext {
-  /** Client IP address as reported by `server.requestIP()`, or `"unknown-IP"`. */
+  /**
+   * Client IP address: the socket's peer address from `server.requestIP()` (or
+   * `"unknown-IP"`), or the address resolved from `X-Forwarded-For` when
+   * `config.server.web.trustProxy` is enabled.
+   */
   ip: string;
   /** Session id from the session cookie, or a freshly minted UUID. */
   id: string;
@@ -267,7 +272,11 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
     req: Request,
     server: ReturnType<typeof Bun.serve>,
   ) {
-    const ip = server.requestIP(req)?.address || "unknown-IP";
+    const ip = resolveClientIp(
+      server.requestIP(req)?.address || "unknown-IP",
+      req.headers.get("x-forwarded-for"),
+      config.server.web.trustProxy,
+    );
     const headers = req.headers;
     const cookies = new Bun.CookieMap(req.headers.get("cookie") ?? "");
     const id = cookies.get(config.session.cookieName) || randomUUID();

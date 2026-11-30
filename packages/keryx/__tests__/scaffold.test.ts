@@ -241,6 +241,19 @@ describe("scaffoldProject", () => {
     );
     expect(web).toContain('from "keryx"');
     expect(web).not.toContain("../../util/config");
+    expect(web).not.toContain("../../util/clientIp");
+
+    // No scaffolded config file may import framework internals by relative
+    // path — those files don't exist in the user's project.
+    const configDir = path.join(targetDir("check-config"), "config");
+    for (const file of fs.readdirSync(configDir, { recursive: true })) {
+      if (!String(file).endsWith(".ts")) continue;
+      const content = fs.readFileSync(
+        path.join(configDir, String(file)),
+        "utf-8",
+      );
+      expect(content).not.toMatch(/from ["'](?:\.\.\/)+(?:util|classes)\//);
+    }
 
     const index = fs.readFileSync(
       path.join(targetDir("check-config"), "config/index.ts"),

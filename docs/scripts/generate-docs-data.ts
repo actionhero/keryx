@@ -376,9 +376,11 @@ for (const sf of project.getSourceFiles()) {
   //   const port = await loadFromEnvIfSet("WEB_SERVER_PORT", 8080)
   //   timeout: await loadFromEnvIfSet("TASK_TIMEOUT", 5000)
   //   "Content-Security-Policy": await loadFromEnvIfSet("WEB_SECURITY_CSP", …)
+  // The call may also be wrapped in a parser, e.g.
+  //   trustProxy: parseTrustProxy(await loadFromEnvIfSet("WEB_SERVER_TRUST_PROXY", "false"))
   const text = sf.getText();
   const callRegex =
-    /(?:const\s+(\w+)\s*=|["']?([\w-]+)["']?\s*:)\s*await\s+loadFromEnvIfSet\s*(?:<[^>]+>)?\(\s*["']([A-Z0-9_]+)["']\s*,\s*([^)]*(?:\([^)]*\)[^)]*)*)\)/g;
+    /(?:const\s+(\w+)\s*=|["']?([\w-]+)["']?\s*:)\s*(?:[\w.]+\(\s*)?await\s+loadFromEnvIfSet\s*(?:<[^>]+>)?\(\s*["']([A-Z0-9_]+)["']\s*,\s*([^)]*(?:\([^)]*\)[^)]*)*)\)/g;
   let match;
   while ((match = callRegex.exec(text)) !== null) {
     keys.push({

@@ -1,3 +1,4 @@
+import { parseTrustProxy } from "../../util/clientIp";
 import { loadFromEnvIfSet } from "../../util/config";
 
 const port = await loadFromEnvIfSet("WEB_SERVER_PORT", 8080);
@@ -12,6 +13,13 @@ export const configServerWeb = {
     `http://${host}:${port}`,
   ),
   apiRoute: await loadFromEnvIfSet("WEB_SERVER_API_ROUTE", "/api"),
+  // Trust `X-Forwarded-For` when resolving the client IP (`connection.identifier`,
+  // rate-limit keys, logs). `false` (default) uses the socket address; `true` or a
+  // hop count `n` takes the `n`th entry from the right; a comma-separated list of
+  // IPs/CIDRs skips those proxies from the right. Only enable behind a proxy you control.
+  trustProxy: parseTrustProxy(
+    await loadFromEnvIfSet("WEB_SERVER_TRUST_PROXY", "false"),
+  ),
   // Optional path (relative to the app's rootDir, or absolute) to a theme
   // stylesheet inlined into every framework-rendered HTML surface: the OAuth
   // authorization page and MCP App shells. Accepts a `.css` file or a
