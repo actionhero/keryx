@@ -127,6 +127,8 @@ export class HealthCheck extends Action {
 }
 ```
 
+Swagger response schemas for plugin actions come from the plugin's source, like app actions. Keryx finds that source by resolving the plugin's `name` as a package from the app root, so set `name` to your npm package name (`name: pkg.name`, as the first-party plugins do). If `name` doesn't resolve, the actions still work, but their OpenAPI response schema is empty.
+
 ### Channels
 
 Plugin channels extend `Channel` and are registered alongside user channels:
@@ -337,7 +339,7 @@ Understanding the loading order helps you declare `dependsOn` correctly:
 | First-party | `@keryxjs/<name>` | `@keryxjs/resque-admin` |
 | Third-party | `keryx-plugin-<name>` | `keryx-plugin-graphql` |
 
-These are conventions, not enforced by the framework. The `name` field in the plugin manifest is what matters for uniqueness.
+These are conventions, not enforced by the framework. The `name` field in the plugin manifest is what matters for uniqueness. Use the package name as `name` so Swagger can find your action sources.
 
 ## Building a Plugin Package
 
@@ -372,7 +374,7 @@ import type { KeryxPlugin } from "keryx";
 import { HelloAction } from "./actions/hello";
 
 export const helloPlugin: KeryxPlugin = {
-  name: "hello",
+  name: "keryx-plugin-hello",
   version: "1.0.0",
   actions: [HelloAction],
 };

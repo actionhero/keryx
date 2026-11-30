@@ -130,7 +130,7 @@ Pre-generate swagger response schemas so the server can skip the expensive and s
 bunx keryx build
 ```
 
-The command writes `.cache/swagger-schemas.json`. When the server starts and finds a valid cache, it skips ts-morph entirely.
+The command loads your app's `config/` to learn which plugins are registered, then reads your actions, the framework's, and those of each plugin. It writes `.cache/swagger-schemas.json`. When the server starts and finds a valid cache, it skips ts-morph entirely. It needs no database and no Redis.
 
 **Recommended Dockerfile pattern:**
 

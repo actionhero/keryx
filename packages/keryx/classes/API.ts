@@ -72,8 +72,7 @@ export class API {
     this.logger.warn("--- 🔄  Initializing process ---");
     this.initialized = false;
 
-    await this.loadLocalConfig();
-    this.loadPluginConfig();
+    await this.loadConfig();
     await this.findInitializers();
     this.topologicallySortInitializers();
     this.logInitializerDag();
@@ -190,6 +189,17 @@ export class API {
     await this.stop();
     await this.start();
     this.flapPreventer = false;
+  }
+
+  /**
+   * Load the app's `config/` overrides and merge in plugin config defaults, without
+   * discovering or running any initializers. `initialize()` calls this first; call
+   * it directly when a command needs the app's config (such as its registered
+   * plugins) but not a running process — `keryx build` does this.
+   */
+  async loadConfig() {
+    await this.loadLocalConfig();
+    this.loadPluginConfig();
   }
 
   private async loadLocalConfig() {
