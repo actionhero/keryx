@@ -6,6 +6,7 @@ import { api } from "../../api";
 import {
   computeActionsHash,
   generateSwaggerSchemas,
+  type JSONSchema,
   loadCachedSchemas,
   resolvePluginDirs,
   writeSchemasCache,
@@ -256,4 +257,133 @@ describe("generateSwaggerSchemas source precedence", () => {
     },
     HOOK_TIMEOUT,
   );
+});
+
+describe("generateSwaggerSchemas constructor-style actions", () => {
+  // Actions that pass `name` to `super({...})` instead of declaring a property.
+  let tmp: string;
+  let responseSchemas: Record<string, JSONSchema>;
+
+  beforeAll(async () => {
+    tmp = await mkdtemp(path.join(os.tmpdir(), "keryx-swagger-ctor-"));
+    const rootDir = path.join(tmp, "app");
+
+    // Stand-in for keryx's Action base class, which sets `this.name` from args.
+    await Bun.write(
+      path.join(rootDir, "classes/action.ts"),
+      `export abstract class Action {
+  name: string;
+  constructor(args: { name: string; middleware?: unknown[] }) {
+    this.name = args.name;
+  }
+  abstract run(params: unknown): Promise<unknown>;
+}
+
+export abstract class AuditedAction extends Action {
+  constructor(args: ConstructorParameters<typeof Action>[0]) {
+    super({ ...args, middleware: [...(args.middleware ?? []), "audit"] });
+  }
+}
+
+export abstract class Greeter extends Action {
+  async run() {
+    return { greeting: "hola" };
+  }
+}
+`,
+    );
+
+    await Bun.write(
+      path.join(rootDir, "actions/ctor.ts"),
+      `import { Action, AuditedAction, Greeter } from "../classes/action";
+
+const dynamicName = "dynamic";
+
+export class HelloAction extends Action {
+  constructor() {
+    super({ name: "hello" });
+  }
+  async run() {
+    return { message: "hi" };
+  }
+}
+
+export class TeamEdit extends AuditedAction {
+  constructor() {
+    super({ name: "team:edit" });
+  }
+  async run() {
+    return { teamId: 1, edited: true };
+  }
+}
+
+export class Hola extends Greeter {
+  constructor() {
+    super({ name: "hola" });
+  }
+}
+
+export abstract class NoRun extends Action {
+  constructor() {
+    super({ name: "no:run" });
+  }
+}
+
+export class Dynamic extends Action {
+  constructor() {
+    super({ name: dynamicName });
+  }
+  async run() {
+    return { ok: true };
+  }
+}
+`,
+    );
+
+    ({ responseSchemas } = await generateSwaggerSchemas({
+      rootDir,
+      packageDir: path.join(tmp, "framework"),
+      plugins: [],
+    }));
+  }, HOOK_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("reads the action name from a super({ name }) call", () => {
+    expect(responseSchemas["hello"]).toEqual({
+      type: "object",
+      properties: { message: { type: "string" } },
+      required: ["message"],
+    });
+  });
+
+  test("works through an intermediate base class", () => {
+    expect(responseSchemas["team:edit"]?.properties).toEqual({
+      teamId: { type: "number" },
+      edited: { type: "boolean" },
+    });
+  });
+
+  test("uses an inherited run() when the class has none of its own", () => {
+    expect(responseSchemas["hola"]?.properties).toEqual({
+      greeting: { type: "string" },
+    });
+  });
+
+  test("skips classes whose only run() is abstract", () => {
+    expect(responseSchemas["no:run"]).toBeUndefined();
+  });
+
+  test("skips names that aren't string literals", () => {
+    expect(responseSchemas["dynamic"]).toBeUndefined();
+    expect(responseSchemas["dynamicName"]).toBeUndefined();
+    // Base classes that forward args have no name of their own
+    expect(Object.keys(responseSchemas).sort()).toEqual([
+      "hello",
+      "hola",
+      "team:edit",
+    ]);
+  });
 });
