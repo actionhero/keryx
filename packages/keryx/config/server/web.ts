@@ -3,7 +3,6 @@ import { loadFromEnvIfSet } from "../../util/config";
 
 const port = await loadFromEnvIfSet("WEB_SERVER_PORT", 8080);
 const host = await loadFromEnvIfSet("WEB_SERVER_HOST", "localhost");
-const trustProxy = await loadFromEnvIfSet("WEB_SERVER_TRUST_PROXY", "false");
 
 export const configServerWeb = {
   enabled: await loadFromEnvIfSet("WEB_SERVER_ENABLED", true),
@@ -18,7 +17,9 @@ export const configServerWeb = {
   // rate-limit keys, logs). `false` (default) uses the socket address; `true` or a
   // hop count `n` takes the `n`th entry from the right; a comma-separated list of
   // IPs/CIDRs skips those proxies from the right. Only enable behind a proxy you control.
-  trustProxy: parseTrustProxy(trustProxy),
+  trustProxy: parseTrustProxy(
+    await loadFromEnvIfSet("WEB_SERVER_TRUST_PROXY", "false"),
+  ),
   // Optional path (relative to the app's rootDir, or absolute) to a theme
   // stylesheet inlined into every framework-rendered HTML surface: the OAuth
   // authorization page and MCP App shells. Accepts a `.css` file or a
