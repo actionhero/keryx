@@ -107,6 +107,16 @@ cd backend && bun run migrations
 
 This generates migration files from schema changes into `./drizzle/`. They'll be applied automatically the next time the server starts — or you can set `DATABASE_AUTO_MIGRATE=false` and handle it yourself.
 
+Pass a name to get a readable file name instead of a random one:
+
+```bash
+bun run migrations add-media-table   # drizzle/0001_add-media-table.sql
+```
+
+The name goes to `drizzle-kit generate --name`, and can use letters, digits, `-` and `_`. From code, call `api.db.generateMigrations({ name: "add-media-table" })`. Set `DATABASE_REQUIRE_MIGRATION_NAME=true` to make the name mandatory.
+
+Renaming a migration you've already applied is safe. Drizzle's migrator tracks applied migrations by the journal's `when` timestamp, not the file name, so rename the `.sql` file and its `tag` in `drizzle/meta/_journal.json` together.
+
 ## Reverse Proxy
 
 In production, you'll typically put the backend behind a reverse proxy (nginx, Caddy, etc.) for TLS termination, compression, and load balancing. Here's a minimal nginx config:
