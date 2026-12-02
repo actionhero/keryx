@@ -387,3 +387,130 @@ export class Dynamic extends Action {
     ]);
   });
 });
+
+describe("generateSwaggerSchemas mapped types and index signatures", () => {
+  // Properties of mapped types (Record, Partial, Pick) have no declaration node
+  // of their own, and index signatures aren't properties at all.
+  let tmp: string;
+  let responseSchemas: Record<string, JSONSchema>;
+
+  beforeAll(async () => {
+    tmp = await mkdtemp(path.join(os.tmpdir(), "keryx-swagger-mapped-"));
+    const rootDir = path.join(tmp, "app");
+
+    await Bun.write(
+      path.join(rootDir, "actions/mapped.ts"),
+      `type User = { id: number; name: string; email: string };
+
+export class RecordLiteralKeys {
+  name = "record:literal";
+  async run() {
+    return {
+      urls: Object.fromEntries(
+        ["64", "256"].map((size) => [size, "https://example.com/" + size]),
+      ) as Record<"64" | "256", string>,
+    };
+  }
+}
+
+export class RecordStringKeys {
+  name = "record:string";
+  async run() {
+    return { counts: {} as Record<string, number> };
+  }
+}
+
+export class PartialObject {
+  name = "partial";
+  async run() {
+    return { patch: {} as Partial<{ a: string }> };
+  }
+}
+
+export class PickedObject {
+  name = "pick";
+  async run() {
+    return {} as Pick<User, "id" | "name">;
+  }
+}
+
+export class IndexSignature {
+  name = "index:signature";
+  async run() {
+    return {} as { total: number; [key: string]: number };
+  }
+}
+
+export class NestedRecord {
+  name = "record:nested";
+  async run() {
+    return {} as Record<"small" | "large", { url: string; width?: number }>;
+  }
+}
+`,
+    );
+
+    ({ responseSchemas } = await generateSwaggerSchemas({
+      rootDir,
+      packageDir: path.join(tmp, "framework"),
+      plugins: [],
+    }));
+  }, HOOK_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("Record with literal keys lists each key as a required property", () => {
+    expect(responseSchemas["record:literal"]?.properties?.urls).toEqual({
+      type: "object",
+      properties: { "64": { type: "string" }, "256": { type: "string" } },
+      required: ["64", "256"],
+    });
+  });
+
+  test("Record<string, T> becomes additionalProperties", () => {
+    expect(responseSchemas["record:string"]?.properties?.counts).toEqual({
+      type: "object",
+      properties: {},
+      additionalProperties: { type: "number" },
+    });
+  });
+
+  test("Partial<T> keeps its properties, all optional", () => {
+    expect(responseSchemas["partial"]?.properties?.patch).toEqual({
+      type: "object",
+      properties: { a: { type: "string" } },
+    });
+  });
+
+  test("Pick<T, K> keeps the picked properties", () => {
+    expect(responseSchemas["pick"]).toEqual({
+      type: "object",
+      properties: { id: { type: "number" }, name: { type: "string" } },
+      required: ["id", "name"],
+    });
+  });
+
+  test("an index signature alongside named properties becomes additionalProperties", () => {
+    expect(responseSchemas["index:signature"]).toEqual({
+      type: "object",
+      properties: { total: { type: "number" } },
+      required: ["total"],
+      additionalProperties: { type: "number" },
+    });
+  });
+
+  test("Record values that are objects are described in full", () => {
+    const value = {
+      type: "object",
+      properties: { url: { type: "string" }, width: { type: "number" } },
+      required: ["url"],
+    };
+    expect(responseSchemas["record:nested"]).toEqual({
+      type: "object",
+      properties: { small: value, large: value },
+      required: ["small", "large"],
+    });
+  });
+});
