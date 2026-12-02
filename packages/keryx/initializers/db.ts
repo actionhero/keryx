@@ -3,6 +3,7 @@ import { unlink } from "node:fs/promises";
 import { $, Glob } from "bun";
 import { type Config as DrizzleMigrateConfig } from "drizzle-kit";
 import { DefaultLogger, is, type LogWriter, sql } from "drizzle-orm";
+import type { MigrationConfig } from "drizzle-orm/migrator";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { PgTable } from "drizzle-orm/pg-core";
@@ -25,6 +26,67 @@ const SCHEMA_DIR = "schema";
 
 /** Characters allowed in a migration name, which becomes part of a file name. */
 const MIGRATION_NAME_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * Key for the Postgres advisory lock held while migrations run. Advisory locks are
+ * scoped to the current database, so processes pointed at different databases on the
+ * same server never wait on each other. Any other code taking an advisory lock in the
+ * same database should avoid this key.
+ */
+export const MIGRATION_LOCK_KEY = 4_719_322_158;
+
+/**
+ * Apply pending Drizzle migrations while holding a Postgres advisory lock, so that
+ * several processes booting against the same database at once (an API service and a
+ * worker deployed together, for example) don't race to apply the same migration.
+ *
+ * The first process to take the lock migrates; the others wait on
+ * `pg_advisory_lock()`, then find nothing pending and return. The lock and the
+ * migration share one dedicated connection checked out of `pool`, so this works with
+ * `pool.max` set to 1. The lock is session-level: it is released in a `finally` block,
+ * and Postgres releases it on its own if the connection dies mid-migration.
+ *
+ * @param pool - Pool to check a connection out of. The connection is returned to the
+ * pool afterwards, or destroyed if anything failed so a broken session isn't reused.
+ * @param config - Drizzle migration config. `migrationsFolder` must contain
+ * `meta/_journal.json`; `migrationsTable` and `migrationsSchema` default to Drizzle's
+ * `drizzle.__drizzle_migrations`.
+ * @param options - `onWait` is called once, before blocking, when another process
+ * already holds the lock. Useful for logging why startup is paused.
+ * @throws Whatever Drizzle's `migrate()` throws when a migration fails. The lock is
+ * still released.
+ */
+export async function migrateWithLock(
+  pool: InstanceType<typeof Pool>,
+  config: MigrationConfig,
+  options: { onWait?: () => void } = {},
+) {
+  const client = await pool.connect();
+  let failure: Error | undefined;
+  try {
+    const { rows } = await client.query<{ locked: boolean }>(
+      "SELECT pg_try_advisory_lock($1) AS locked",
+      [MIGRATION_LOCK_KEY],
+    );
+    if (!rows[0]?.locked) {
+      options.onWait?.();
+      await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
+    }
+
+    try {
+      await migrate(drizzle(client), config);
+    } finally {
+      await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]);
+    }
+  } catch (e) {
+    failure = e instanceof Error ? e : new Error(String(e));
+    throw e;
+  } finally {
+    // Destroying the connection on failure also ends the session, which releases
+    // the lock if the unlock query itself never ran.
+    client.release(failure);
+  }
+}
 
 /** Options for {@link DB.generateMigrations}. */
 export type GenerateMigrationsOptions = {
@@ -172,7 +234,16 @@ export class DB extends Initializer {
           fs.writeFileSync(journalPath, JSON.stringify({ entries: [] }));
           logger.info("created empty drizzle migrations journal");
         }
-        await migrate(api.db.db, { migrationsFolder });
+        await migrateWithLock(
+          api.db.pool,
+          { migrationsFolder },
+          {
+            onWait: () =>
+              logger.info(
+                "another process is migrating the database, waiting for it to finish",
+              ),
+          },
+        );
         logger.info("database migrated successfully");
       } catch (e) {
         throw new TypedError({

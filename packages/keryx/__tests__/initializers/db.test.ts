@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import { getTableName, is, sql } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import fs from "fs";
@@ -8,7 +16,12 @@ import { Pool } from "pg";
 import { api } from "../../api";
 import { ErrorType, TypedError } from "../../classes/TypedError";
 import { config } from "../../config";
-import { DB, loadSchema } from "../../initializers/db";
+import {
+  DB,
+  loadSchema,
+  MIGRATION_LOCK_KEY,
+  migrateWithLock,
+} from "../../initializers/db";
 import { HOOK_TIMEOUT } from "../setup";
 
 beforeAll(async () => {
@@ -261,6 +274,159 @@ describe("DB initializer", () => {
       (api as any).db = liveDb;
     }
   });
+});
+
+describe("migrateWithLock", () => {
+  // Each test migrates into its own schema (which also holds Drizzle's bookkeeping
+  // table), so nothing leaks into the shared test database.
+  let tmpRoot: string;
+  let migrationsSchema: string;
+  const pools: InstanceType<typeof Pool>[] = [];
+
+  /** A separate pool stands in for a separate process booting against the same database. */
+  function newPool() {
+    const pool = new Pool({
+      connectionString: config.database.connectionString,
+      max: 1,
+    });
+    pools.push(pool);
+    return pool;
+  }
+
+  /** Write a one-migration Drizzle folder. `{schema}` in the SQL is replaced. */
+  function writeMigration(statements: string[]) {
+    const folder = path.join(tmpRoot, "drizzle");
+    fs.mkdirSync(path.join(folder, "meta"), { recursive: true });
+    const tag = "0000_lock_test";
+    fs.writeFileSync(
+      path.join(folder, "meta", "_journal.json"),
+      JSON.stringify({
+        version: "7",
+        dialect: "postgresql",
+        entries: [
+          { idx: 0, version: "7", when: Date.now(), tag, breakpoints: true },
+        ],
+      }),
+    );
+    fs.writeFileSync(
+      path.join(folder, `${tag}.sql`),
+      statements
+        .map((stmt) => stmt.replaceAll("{schema}", migrationsSchema))
+        .join("\n--> statement-breakpoint\n"),
+    );
+    return { migrationsFolder: folder, migrationsSchema };
+  }
+
+  async function appliedMigrationCount() {
+    const { rows } = await api.db.pool.query(
+      `SELECT count(*)::int AS count FROM "${migrationsSchema}"."__drizzle_migrations"`,
+    );
+    return rows[0].count as number;
+  }
+
+  async function lockIsFree() {
+    const client = await api.db.pool.connect();
+    try {
+      const { rows } = await client.query(
+        "SELECT pg_try_advisory_lock($1) AS locked",
+        [MIGRATION_LOCK_KEY],
+      );
+      if (rows[0].locked) {
+        await client.query("SELECT pg_advisory_unlock($1)", [
+          MIGRATION_LOCK_KEY,
+        ]);
+      }
+      return rows[0].locked as boolean;
+    } finally {
+      client.release();
+    }
+  }
+
+  beforeEach(() => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "keryx-migrate-lock-"));
+    migrationsSchema = `migrate_lock_${Math.random().toString(36).slice(2, 10)}`;
+  });
+
+  afterEach(async () => {
+    await Promise.all(pools.splice(0).map((pool) => pool.end()));
+    await api.db.pool.query(
+      `DROP SCHEMA IF EXISTS "${migrationsSchema}" CASCADE`,
+    );
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  test(
+    "processes migrating at the same moment apply each migration once",
+    async () => {
+      const migrationConfig = writeMigration([
+        `CREATE TABLE "{schema}"."waitlist_signups" ("id" serial PRIMARY KEY, "email" text NOT NULL)`,
+        // Hold the transaction open so the processes overlap mid-migration.
+        "SELECT pg_sleep(0.3)",
+      ]);
+
+      let waits = 0;
+      const onWait = () => waits++;
+      await Promise.all([
+        migrateWithLock(newPool(), migrationConfig, { onWait }),
+        migrateWithLock(newPool(), migrationConfig, { onWait }),
+        migrateWithLock(newPool(), migrationConfig, { onWait }),
+      ]);
+
+      expect(waits).toBe(2);
+      expect(await appliedMigrationCount()).toBe(1);
+      expect(await lockIsFree()).toBe(true);
+    },
+    HOOK_TIMEOUT,
+  );
+
+  test(
+    "waits for another session holding the lock, then migrates",
+    async () => {
+      const migrationConfig = writeMigration([
+        `CREATE TABLE "{schema}"."widgets" ("id" serial PRIMARY KEY)`,
+      ]);
+
+      const holder = await newPool().connect();
+      await holder.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
+
+      let waited = false;
+      let done = false;
+      const migrating = migrateWithLock(newPool(), migrationConfig, {
+        onWait: () => (waited = true),
+      }).then(() => (done = true));
+
+      await new Promise((r) => setTimeout(r, 300));
+      expect(waited).toBe(true);
+      expect(done).toBe(false);
+
+      await holder.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]);
+      holder.release();
+      await migrating;
+
+      expect(done).toBe(true);
+      expect(await appliedMigrationCount()).toBe(1);
+    },
+    HOOK_TIMEOUT,
+  );
+
+  test(
+    "releases the lock when a migration fails",
+    async () => {
+      const migrationConfig = writeMigration([
+        "SELECT * FROM table_that_does_not_exist",
+      ]);
+      const pool = newPool();
+
+      await expect(migrateWithLock(pool, migrationConfig)).rejects.toThrow(
+        /table_that_does_not_exist/,
+      );
+      expect(await lockIsFree()).toBe(true);
+      // The single connection was destroyed, not leaked: the pool still serves queries.
+      const { rows } = await pool.query("SELECT 1::int AS one");
+      expect(rows[0].one).toBe(1);
+    },
+    HOOK_TIMEOUT,
+  );
 });
 
 describe("DB pool exhaustion", () => {

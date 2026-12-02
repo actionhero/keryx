@@ -107,6 +107,10 @@ cd backend && bun run migrations
 
 This generates migration files from schema changes into `./drizzle/`. They'll be applied automatically the next time the server starts — or you can set `DATABASE_AUTO_MIGRATE=false` and handle it yourself.
 
+Several processes can boot against the same database at once, such as an API service and a task worker deployed from the same image. Each one takes a Postgres advisory lock before migrating, so the first applies the pending migrations and the rest wait, find nothing left to do, and start. You don't need to pick one process to own migrations.
+
+If you run migrations from your own script, `migrateWithLock(pool, { migrationsFolder })` from `keryx` takes the same lock.
+
 Pass a name to get a readable file name instead of a random one:
 
 ```bash
