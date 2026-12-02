@@ -106,6 +106,32 @@ test("actions can be enqueued later", async () => {
   expect(delayed[0]).toBeGreaterThan(Date.now() / 1000);
 });
 
+test("enqueueRecurrent re-enqueues on the action's own task.queue", async () => {
+  class QueuedRecurringAction implements Action {
+    name = "recurring_test_action";
+    task = { frequency: 30_000, queue: "orchestrator" };
+    run = async () => {};
+  }
+  const instance = new QueuedRecurringAction();
+  api.actions.actions.push(instance);
+
+  await api.actions.enqueueRecurrent(instance);
+
+  const delayed = Object.values(await api.resque.queue.allDelayed())
+    .flat()
+    .filter((j) => j.class === "recurring_test_action");
+  expect(delayed.length).toBe(1);
+  expect(delayed[0].queue).toBe("orchestrator");
+
+  // Re-enqueueing clears the existing delayed job on the same queue rather than duplicating it
+  await api.actions.enqueueRecurrent(instance);
+  const delayedAgain = Object.values(await api.resque.queue.allDelayed())
+    .flat()
+    .filter((j) => j.class === "recurring_test_action");
+  expect(delayedAgain.length).toBe(1);
+  expect(delayedAgain[0].queue).toBe("orchestrator");
+});
+
 describe("boot order", () => {
   test("resque depends on db so tasks never start before migrations run", () => {
     const resque = api.initializers.find((i) => i.name === "resque");
