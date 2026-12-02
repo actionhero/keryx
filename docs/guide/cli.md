@@ -220,4 +220,4 @@ await runCli({
 
 `runCli()` also takes an optional `argv` array, which it parses instead of the process's arguments.
 
-Projects created before Keryx 0.53 call `buildProgram()` and then `program.parse()`. That still works, but `buildProgram()` is deprecated because it returns the argument parser's own type, which Keryx may replace. Run `bunx keryx upgrade` to switch your `keryx.ts` to `runCli()`.
+Projects created before Keryx 0.54 call `buildProgram()` and then `program.parse()`. That still works, but `buildProgram()` is deprecated because it returns the argument parser's own type, which Keryx may replace. Run `bunx keryx upgrade` to switch your `keryx.ts` to `runCli()`.

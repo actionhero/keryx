@@ -54,6 +54,7 @@ export {
 export { UIResponse } from "./classes/UIResponse";
 export type { KeryxConfig } from "./config";
 export type { OnEnqueueHook } from "./initializers/actionts";
+export type { GenerateMigrationsOptions } from "./initializers/db";
 export type {
   OnMcpConnectHook,
   OnMcpDisconnectHook,
