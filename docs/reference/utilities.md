@@ -283,7 +283,8 @@ These back the `keryx` CLI. You need them only when building your own CLI entry 
 
 | Export             | Signature                        | Purpose                                                              |
 | ------------------ | -------------------------------- | -------------------------------------------------------------------- |
-| `buildProgram()`   | `(opts) => Promise<Command>`     | Builds the Commander program with every framework and action command  |
+| `runCli()`         | `(opts) => Promise<void>`        | Runs the CLI with every framework and action command; what `keryx.ts` calls |
+| `buildProgram()`   | `(opts) => Promise<Command>`     | **Deprecated**, use `runCli()`. Builds the Commander program          |
 | `getValidTypes()`  | `() => string[]`                 | All valid `keryx generate` type names, including plugin-registered ones |
 | `PluginGenerator`  | type                             | Shape a plugin implements to add its own `keryx generate <type>`      |
 

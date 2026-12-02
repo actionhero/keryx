@@ -79,7 +79,7 @@ export type {
   RequestOutcome,
   WebServer,
 } from "./servers/web";
-export { buildProgram } from "./util/cli";
+export { buildProgram, type RunCliOptions, runCli } from "./util/cli";
 export {
   parseTrustProxy,
   resolveClientIp,
