@@ -1,0 +1,31 @@
+name: Conventional Commits
+
+# PRs are squash-merged, so the PR title (or, for a single-commit PR, that
+# commit's subject) becomes the commit on main. Both must follow
+# https://www.conventionalcommits.org. Rule details: scripts/commitlint.ts.
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: oven-sh/setup-bun@v2
+      - name: Lint PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: bun scripts/commitlint.ts --strict "$PR_TITLE"
+      - name: Lint commit subject (single-commit PRs merge with it)
+        if: github.event.pull_request.commits == 1
+        run: |
+          git log -1 --format=%B HEAD > "$RUNNER_TEMP/commit-msg"
+          bun scripts/commitlint.ts --strict --file "$RUNNER_TEMP/commit-msg"

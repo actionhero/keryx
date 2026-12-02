@@ -156,8 +156,28 @@ bun docs:dev                       # Preview docs locally
 bun docs:build                     # Generate reference data + build static site
 ```
 
+## Commit Messages
+
+Every commit and every PR title must follow [Conventional Commits](https://www.conventionalcommits.org). PRs are squash-merged, so the PR title (or the subject of a single-commit PR) becomes the commit on `main`. The `Conventional Commits` workflow fails the PR otherwise, and `bun install` sets `core.hooksPath` to `.githooks/` so a `commit-msg` hook rejects bad messages locally. Never bypass the hook with `--no-verify`.
+
+Format: `type(scope): subject`, at most 100 characters.
+
+- **type** — one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`. Pick the type that matches the version bump: `feat` for a minor bump, `fix` for a patch bump.
+- **scope** (optional) — lowercase area of the codebase, comma-separated if several: `mcp`, `web`, `db`, `oauth`, `actions`, `cli`, `config`, `swagger`, `tasks`, `channels`, `docs`, or a plugin name (`tracing`, `sentry`, `resque-admin`, `csrf`, `admin`).
+- **`!`** before the colon marks a breaking change: `feat(config)!: rename web.port`.
+- **subject** — imperative, lowercase start, no trailing period: `fix(web): stream non-SSE response bodies`.
+
+Check a message before committing or opening a PR:
+
+```bash
+bun scripts/commitlint.ts --strict "feat(mcp): support form elicitation"
+```
+
+When you rename a PR, edit its title so it still passes (`gh api -X PATCH repos/{owner}/{repo}/pulls/{n} -f title=...`).
+
 ## Pull Requests
 
+- **Conventional PR title** — See Commit Messages above.
 - **Always bump the package version** — Every PR must bump `"version"` in `packages/keryx/package.json`. Use patch for bug fixes, minor for new features.
 - **Link the issue when solving one** — If a PR resolves a GitHub issue, the PR body MUST contain `closes #<number>` (e.g. `closes #450`) so the issue auto-closes on merge. Referencing the issue number in the title alone is not enough.
 
