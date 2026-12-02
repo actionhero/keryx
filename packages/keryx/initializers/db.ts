@@ -207,24 +207,14 @@ export class DB extends Initializer {
    *
    * @param options - Optional settings. `options.name` names the migration
    * (`0001_<name>.sql` and the matching journal `tag`); without it drizzle-kit picks a
-   * random name. When `config.database.requireMigrationName` is `true`, a missing or
-   * empty name is an error.
-   * @throws {TypedError} With `ErrorType.SERVER_INITIALIZATION` if the name is missing
-   * while required, contains characters other than letters, digits, `-` and `_`, or if
-   * `drizzle-kit generate` fails.
+   * random name.
+   * @throws {TypedError} With `ErrorType.SERVER_INITIALIZATION` if the name contains
+   * characters other than letters, digits, `-` and `_`, or if `drizzle-kit generate` fails.
    */
   async generateMigrations(options: GenerateMigrationsOptions = {}) {
     const schemaDir = path.join(api.rootDir, SCHEMA_DIR);
     const migrationsDir = path.join(api.rootDir, "drizzle");
     const name = options.name || undefined;
-
-    if (name === undefined && config.database.requireMigrationName) {
-      throw new TypedError({
-        message:
-          "A migration name is required (config.database.requireMigrationName). Pass one, e.g. `bun run migrations add-media-table`",
-        type: ErrorType.SERVER_INITIALIZATION,
-      });
-    }
 
     if (name !== undefined && !MIGRATION_NAME_PATTERN.test(name)) {
       throw new TypedError({

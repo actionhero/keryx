@@ -250,24 +250,6 @@ describe("DB initializer", () => {
     }
   });
 
-  test("generateMigrations requires a name when requireMigrationName is set", async () => {
-    const original = config.database.requireMigrationName;
-    config.database.requireMigrationName = true;
-    try {
-      for (const options of [undefined, {}, { name: "" }]) {
-        const promise = api.db.generateMigrations(options);
-        await expect(promise).rejects.toThrow(TypedError);
-        await expect(promise).rejects.toThrow(/migration name is required/);
-      }
-      // A named call passes the check; api.rootDir has no schema/, so it's a no-op.
-      await expect(
-        api.db.generateMigrations({ name: "named" }),
-      ).resolves.toBeUndefined();
-    } finally {
-      config.database.requireMigrationName = original;
-    }
-  });
-
   test("stop() is a no-op when pool was never initialized", async () => {
     // Verifies the `if (api.db.db && api.db.pool)` guard in DB.stop().
     const standalone = new DB();

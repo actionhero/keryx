@@ -113,7 +113,7 @@ Pass a name to get a readable file name instead of a random one:
 bun run migrations add-media-table   # drizzle/0001_add-media-table.sql
 ```
 
-The name goes to `drizzle-kit generate --name`, and can use letters, digits, `-` and `_`. From code, call `api.db.generateMigrations({ name: "add-media-table" })`. Set `DATABASE_REQUIRE_MIGRATION_NAME=true` to make the name mandatory.
+The name goes to `drizzle-kit generate --name`, and can use letters, digits, `-` and `_`. From code, call `api.db.generateMigrations({ name: "add-media-table" })`.
 
 Renaming a migration you've already applied is safe. Drizzle's migrator tracks applied migrations by the journal's `when` timestamp, not the file name, so rename the `.sql` file and its `tag` in `drizzle/meta/_journal.json` together.
 

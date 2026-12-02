@@ -112,13 +112,10 @@ One gotcha: an *empty* env var counts as unset for the `NODE_ENV` override. `DAT
 
 ### Database
 
-| Key                    | Env Var                           | Default |
-| ---------------------- | --------------------------------- | ------- |
-| `connectionString`     | `DATABASE_URL`                    | `""`    |
-| `autoMigrate`          | `DATABASE_AUTO_MIGRATE`           | `true`  |
-| `requireMigrationName` | `DATABASE_REQUIRE_MIGRATION_NAME` | `false` |
-
-Set `requireMigrationName` to make `bun run migrations` fail without a name, so every migration file says what it does. See [Database Migrations](/guide/deployment#database-migrations).
+| Key                | Env Var                 | Default |
+| ------------------ | ----------------------- | ------- |
+| `connectionString` | `DATABASE_URL`          | `""`    |
+| `autoMigrate`      | `DATABASE_AUTO_MIGRATE` | `true`  |
 
 An empty `DATABASE_URL` (the default) or `"none"` runs without a database. Nothing connects, no migrations run, `api.db.enabled` is `false`, and `/status` reports the database check as `null` instead of failing. `withTransaction()`, `TransactionMiddleware`, and `zIdOrModel()` throw a clear `TypedError` if you call them anyway. Set a `postgres://` URL and the database comes back — no code changes.
 
