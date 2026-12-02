@@ -21,8 +21,10 @@ export class Signals extends Initializer {
       await this.shuDown("SIGINT", ExitCode.success);
     });
 
-    process.once("SIGKILL", async () => {
-      await this.shuDown("SIGKILL", ExitCode.success);
+    // SIGTERM is what Docker, Kubernetes, and most process managers send to stop a process.
+    // (SIGKILL can't be caught, so there's no point registering a handler for it.)
+    process.once("SIGTERM", async () => {
+      await this.shuDown("SIGTERM", ExitCode.success);
     });
 
     return { stop: this.shuDown.bind(this) };
