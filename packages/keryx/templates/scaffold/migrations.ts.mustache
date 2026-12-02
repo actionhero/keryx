@@ -4,5 +4,6 @@ import "./index";
 import { api } from "keryx";
 
 await api.initialize();
-await api.db.generateMigrations();
+// `bun run migrations add-media-table` writes drizzle/NNNN_add-media-table.sql
+await api.db.generateMigrations({ name: process.argv[2] });
 process.exit(0);
