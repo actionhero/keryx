@@ -197,6 +197,59 @@ describe("DB initializer", () => {
     HOOK_TIMEOUT,
   );
 
+  test(
+    "generateMigrations names the migration file and journal tag",
+    async () => {
+      const tmpRoot = fs.mkdtempSync(
+        path.join(import.meta.dir, "..", "..", "tmp-schema-"),
+      );
+      const originalRootDir = api.rootDir;
+      api.rootDir = tmpRoot;
+
+      try {
+        fs.mkdirSync(path.join(tmpRoot, "schema"));
+        fs.writeFileSync(
+          path.join(tmpRoot, "schema", "widgets.ts"),
+          [
+            `import { pgTable, serial } from "drizzle-orm/pg-core";`,
+            `export const widgets = pgTable("widgets", {`,
+            `  id: serial("id").primaryKey(),`,
+            `});`,
+          ].join("\n"),
+        );
+
+        await api.db.generateMigrations({ name: "add-widgets-table" });
+
+        const generated = fs
+          .readdirSync(path.join(tmpRoot, "drizzle"))
+          .filter((f) => f.endsWith(".sql"));
+        expect(generated).toEqual(["0000_add-widgets-table.sql"]);
+
+        const journal = JSON.parse(
+          fs.readFileSync(
+            path.join(tmpRoot, "drizzle", "meta", "_journal.json"),
+            "utf-8",
+          ),
+        );
+        expect(journal.entries.map((e: { tag: string }) => e.tag)).toEqual([
+          "0000_add-widgets-table",
+        ]);
+      } finally {
+        api.rootDir = originalRootDir;
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    },
+    HOOK_TIMEOUT,
+  );
+
+  test("generateMigrations rejects names that aren't file-name safe", async () => {
+    for (const name of ["../escape", "has space", "semi;colon"]) {
+      const promise = api.db.generateMigrations({ name });
+      await expect(promise).rejects.toThrow(TypedError);
+      await expect(promise).rejects.toThrow(/Invalid migration name/);
+    }
+  });
+
   test("stop() is a no-op when pool was never initialized", async () => {
     // Verifies the `if (api.db.db && api.db.pool)` guard in DB.stop().
     const standalone = new DB();

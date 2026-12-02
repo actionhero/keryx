@@ -23,6 +23,21 @@ const namespace = "db";
 
 const SCHEMA_DIR = "schema";
 
+/** Characters allowed in a migration name, which becomes part of a file name. */
+const MIGRATION_NAME_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+/** Options for {@link DB.generateMigrations}. */
+export type GenerateMigrationsOptions = {
+  /**
+   * Descriptive suffix for the migration file and journal tag, passed to
+   * `drizzle-kit generate --name`. `"add-media-table"` produces
+   * `drizzle/0001_add-media-table.sql` instead of a random tag like
+   * `0001_noisy_zarda.sql`. Letters, digits, `-` and `_` only. An empty string
+   * counts as no name.
+   */
+  name?: string;
+};
+
 /**
  * Check whether the project has any drizzle schema files to generate migrations from.
  * A freshly-scaffolded project (or one whose last schema file was deleted) has an
@@ -190,11 +205,23 @@ export class DB extends Initializer {
    * An empty `schema/` directory is a legitimate state for a new project, so this
    * is a no-op (rather than an error) when there is nothing to generate from.
    *
-   * @throws {TypedError} With `ErrorType.SERVER_INITIALIZATION` if `drizzle-kit generate` fails.
+   * @param options - Optional settings. `options.name` names the migration
+   * (`0001_<name>.sql` and the matching journal `tag`); without it drizzle-kit picks a
+   * random name.
+   * @throws {TypedError} With `ErrorType.SERVER_INITIALIZATION` if the name contains
+   * characters other than letters, digits, `-` and `_`, or if `drizzle-kit generate` fails.
    */
-  async generateMigrations() {
+  async generateMigrations(options: GenerateMigrationsOptions = {}) {
     const schemaDir = path.join(api.rootDir, SCHEMA_DIR);
     const migrationsDir = path.join(api.rootDir, "drizzle");
+    const name = options.name || undefined;
+
+    if (name !== undefined && !MIGRATION_NAME_PATTERN.test(name)) {
+      throw new TypedError({
+        message: `Invalid migration name "${name}": use only letters, digits, "-" and "_"`,
+        type: ErrorType.SERVER_INITIALIZATION,
+      });
+    }
 
     if (!(await hasSchemaFiles(schemaDir))) {
       logger.info(
@@ -222,8 +249,9 @@ export class DB extends Initializer {
       await Bun.write(tmpfilePath, fileContent);
       // .nothrow() so a failing drizzle-kit surfaces as a TypedError with its
       // stderr, rather than a bare ShellError from the tagged template.
+      const nameArgs = name === undefined ? [] : ["--name", name];
       const { exitCode, stdout, stderr } =
-        await $`bun drizzle-kit generate --config ${tmpfilePath}`
+        await $`bun drizzle-kit generate --config ${tmpfilePath} ${nameArgs}`
           .cwd(api.rootDir)
           .nothrow();
       logger.trace(stdout.toString());
