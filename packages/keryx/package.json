@@ -1,6 +1,6 @@
 {
   "name": "keryx",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "module": "index.ts",
   "type": "module",
   "license": "MIT",
@@ -94,7 +94,7 @@
     "ioredis": "^5.11.1",
     "ioredis-mock": "^9.0.0",
     "mustache": "^4.2.0",
-    "node-resque": "^9.7.1",
+    "node-resque": "^9.8.0",
     "pg": "^8.23.1",
     "ts-morph": "^28.0.0",
     "typescript": "^7.0.2"

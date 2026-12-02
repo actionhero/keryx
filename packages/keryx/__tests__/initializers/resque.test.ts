@@ -8,7 +8,7 @@ import {
   test,
 } from "bun:test";
 import { z } from "zod";
-import { Action, api, Connection, logger } from "../../api";
+import { Action, api, Connection, config, logger } from "../../api";
 import { DEFAULT_QUEUE } from "../../classes/Action";
 import { HOOK_TIMEOUT, waitFor } from "./../setup";
 
@@ -123,13 +123,74 @@ test("enqueueRecurrent re-enqueues on the action's own task.queue", async () => 
   expect(delayed.length).toBe(1);
   expect(delayed[0].queue).toBe("orchestrator");
 
-  // Re-enqueueing clears the existing delayed job on the same queue rather than duplicating it
+  // Re-enqueueing clears the existing delayed job on the same queue rather than duplicating it.
+  // Wait past the second boundary: node-resque already skips a duplicate in the same second.
+  await Bun.sleep(1100);
   await api.actions.enqueueRecurrent(instance);
   const delayedAgain = Object.values(await api.resque.queue.allDelayed())
     .flat()
     .filter((j) => j.class === "recurring_test_action");
   expect(delayedAgain.length).toBe(1);
   expect(delayedAgain[0].queue).toBe("orchestrator");
+});
+
+describe("recurring task locks (issue #554)", () => {
+  class RecurringAction implements Action {
+    name = "recurring_test_action";
+    description = "recurring";
+    task = { frequency: 30_000, queue: DEFAULT_QUEUE };
+    run = async () => {};
+  }
+
+  beforeEach(() => {
+    const instance = new RecurringAction();
+    api.actions.actions.push(instance);
+    api.resque.jobs[instance.name] = api.resque.wrapActionAsJob(instance);
+  });
+
+  const lockKeys = async () => Object.keys(await api.actions.locks());
+
+  test("recurring jobs put the plugins that can refuse before the ones that take locks", () => {
+    const job = api.resque.jobs.recurring_test_action;
+    expect(job.plugins).toEqual(["DelayQueueLock", "QueueLock", "JobLock"]);
+    expect(job.pluginOptions?.JobLock).toEqual({
+      lockTimeout: 30,
+      renewLock: true,
+      reEnqueue: true,
+      enqueueTimeout: 30_000,
+    });
+  });
+
+  test("enqueuing while the next run is delayed leaves no lock behind", async () => {
+    const action = api.actions.actions.find(
+      (a) => a.name === "recurring_test_action",
+    )!;
+    await api.actions.enqueueRecurrent(action);
+
+    // what enqueueAllRecurrent() does at boot, e.g. after a restart
+    const enqueued = await api.actions.enqueue("recurring_test_action", {});
+    expect(enqueued).toBe(false);
+    expect(await lockKeys()).toEqual([]);
+  });
+
+  test("stopRecurrentAction removes queued and delayed runs", async () => {
+    await api.actions.enqueue("recurring_test_action", {});
+    await api.actions.enqueueIn(60_000, "recurring_test_action", {});
+    expect(await lockKeys()).toHaveLength(1);
+
+    const removed = await api.actions.stopRecurrentAction(
+      "recurring_test_action",
+    );
+    expect(removed).toBe(2);
+    expect(await api.actions.queued()).toHaveLength(0);
+    expect(
+      await api.actions.scheduledAt(DEFAULT_QUEUE, "recurring_test_action", {}),
+    ).toHaveLength(0);
+
+    // the next boot can enqueue it again right away
+    expect(await lockKeys()).toEqual([]);
+    expect(await api.actions.enqueue("recurring_test_action", {})).toBe(true);
+  });
 });
 
 describe("boot order", () => {
@@ -184,6 +245,84 @@ describe("with workers and scheduler", () => {
     await waitFor(() => runs.length > 1);
     expect(runs.length).toBeGreaterThan(1);
   });
+
+  test("a recurring task survives a lock left behind by a dead worker", async () => {
+    const runs: number[] = [];
+
+    class RecurringTestAction implements Action {
+      name = "recurring_test_action";
+      task = { frequency: 300, queue: DEFAULT_QUEUE };
+      run = async () => {
+        runs.push(Date.now());
+      };
+    }
+    const instance = new RecurringTestAction();
+    api.resque.jobs[instance.name] = api.resque.wrapActionAsJob(instance);
+    api.actions.actions.push(instance);
+
+    // A worker that died mid-run never released its JobLock
+    const jobLockKey = api.resque.queue.connection.key(
+      "workerslock",
+      instance.name,
+      DEFAULT_QUEUE,
+      JSON.stringify([{}]),
+    );
+    await api.redis.redis.set(jobLockKey, "dead-worker", "EX", 3600);
+
+    await api.resque.startWorkers();
+    await api.resque.startScheduler();
+
+    // The lock refuses every run, but each refusal schedules the next attempt
+    await Bun.sleep(1000);
+    expect(runs).toHaveLength(0);
+    const scheduled = await api.actions.scheduledAt(
+      DEFAULT_QUEUE,
+      instance.name,
+      {},
+    );
+    const queued = await api.actions.queued();
+    expect(scheduled.length + queued.length).toBeGreaterThan(0);
+    expect(Object.keys(await api.actions.locks())).toEqual([
+      "workerslock:recurring_test_action:default:[{}]",
+    ]);
+
+    // Once the lock is gone (it expired), the task runs again without a restart
+    await api.redis.redis.del(jobLockKey);
+    await waitFor(() => runs.length > 0);
+    expect(runs.length).toBeGreaterThan(0);
+  });
+
+  test("a recurring run longer than recurringLockTimeout keeps its lock", async () => {
+    const originalLockTimeout = config.tasks.recurringLockTimeout;
+    config.tasks.recurringLockTimeout = 1000;
+    const lockSeenDuringRun: string[] = [];
+
+    class LongRecurringAction implements Action {
+      name = "recurring_test_action";
+      task = { frequency: 60_000, queue: DEFAULT_QUEUE };
+      run = async () => {
+        await Bun.sleep(2500);
+        lockSeenDuringRun.push(...Object.keys(await api.actions.locks()));
+      };
+    }
+
+    try {
+      const instance = new LongRecurringAction();
+      api.resque.jobs[instance.name] = api.resque.wrapActionAsJob(instance);
+      api.actions.actions.push(instance);
+
+      await api.resque.startWorkers();
+      await api.resque.startScheduler();
+      await waitFor(() => lockSeenDuringRun.length > 0, { timeout: 10_000 });
+
+      // Without renewal, the 1s lock would have expired before the run checked
+      expect(lockSeenDuringRun).toContain(
+        "workerslock:recurring_test_action:default:[{}]",
+      );
+    } finally {
+      config.tasks.recurringLockTimeout = originalLockTimeout;
+    }
+  }, 20_000);
 
   test("task actions receive a task-typed connection with an empty session (fresh start)", async () => {
     let sessionData: Record<string, any> | undefined;

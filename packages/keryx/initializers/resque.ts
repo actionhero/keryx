@@ -459,10 +459,26 @@ export class Resque extends Initializer {
     };
 
     if (action.task && action.task.frequency && action.task.frequency > 0) {
-      job.plugins!.push("JobLock");
-      job.pluginOptions!.JobLock = { reEnqueue: false };
-      job.plugins!.push("QueueLock");
+      // Order matters: node-resque stops at the first plugin that refuses a job, so a plugin that
+      // takes a lock must not be followed by one that can refuse (its lock would be left behind).
+      // - beforeEnqueue: DelayQueueLock refuses before QueueLock sets its key.
+      // - beforePerform: QueueLock clears its key before JobLock can refuse.
       job.plugins!.push("DelayQueueLock");
+      job.plugins!.push("QueueLock");
+      job.plugins!.push("JobLock");
+      // - renewLock + a short lockTimeout: a running job keeps extending its lock, so a lock left
+      //   by a worker that died mid-run expires within `recurringLockTimeout`, not an hour.
+      // - reEnqueue: if another run still holds the lock (or a dead worker left it behind), try
+      //   again one interval later instead of dropping the job, which would end the chain.
+      job.pluginOptions!.JobLock = {
+        lockTimeout: Math.max(
+          1,
+          Math.ceil(config.tasks.recurringLockTimeout / 1000),
+        ),
+        renewLock: true,
+        reEnqueue: true,
+        enqueueTimeout: action.task.frequency,
+      };
     }
 
     return job;

@@ -38,6 +38,14 @@ export class MessagesCleanup implements Action {
 - **`queue`** — which Resque queue to put this job on (required)
 - **`frequency`** — how often to run it, in milliseconds (optional — omit for one-shot tasks)
 
+### How Recurring Tasks Run
+
+When the scheduler starts, it enqueues every action with a `frequency`. After each run, success or failure, the next run is scheduled `frequency` milliseconds later, so a slow run pushes the schedule back instead of piling up overlapping runs.
+
+Only one run of a recurring task executes at a time, even across many processes. While a run is in progress, a second copy that reaches a worker is skipped and tried again one `frequency` later. The running worker keeps renewing its lock, so a run can take as long as it needs.
+
+A process that dies mid-run (OOM, `SIGKILL`, a deploy that outlasts the shutdown timeout) can't release that lock. It expires after `config.tasks.recurringLockTimeout` (30 seconds by default), and the task resumes on its own. Don't set it shorter than the longest your event loop can be blocked: a run that can't renew its lock in time can lose it, and a second copy can start. Shut down with `SIGTERM` or `SIGINT` so in-flight runs finish and release their locks right away.
+
 You can also run this same action from the CLI (`./keryx.ts "messages:cleanup" --age 3600000 -q`) or hit it via HTTP if you add a `web` property. It's all the same code.
 
 ## Queue Priority
