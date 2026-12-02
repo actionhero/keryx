@@ -198,6 +198,12 @@ You can also set `CLI_QUIET=true` as an environment variable to make quiet mode 
 
 When an action throws a `TypedError`, the CLI includes the error's `message`, `type`, `key`, and `value` in the JSON output. Stack traces are included by default; set `CLI_INCLUDE_STACK_IN_ERRORS=false` to omit them.
 
+## Colors
+
+In a terminal, help output is colored: section titles in bold cyan, command names in green, options in cyan and arguments in yellow. Errors start with a bold red `error:`, and a "Did you mean" suggestion is yellow. Output piped to another program or a file is plain text.
+
+Set `NO_COLOR=1` to turn colors off, or `FORCE_COLOR=1` to keep them when piping (for example into `less -R`). `NO_COLOR` wins if both are set.
+
 ## The `keryx.ts` Entry Point
 
 Every project has a `keryx.ts` file that starts the CLI. Keryx owns this file: `keryx new` creates it and `keryx upgrade` keeps it current. It loads your project, then hands off to `runCli()`:
