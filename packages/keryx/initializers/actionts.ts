@@ -587,8 +587,10 @@ export class Actions extends Initializer {
   enqueueRecurrent = async (action: Action) => {
     if (action.task && action.task.frequency && action.task.frequency > 0) {
       const queue = action.task.queue ?? DEFAULT_QUEUE;
-      await api[namespace].del(queue, action.name);
-      await api[namespace].delDelayed(queue, action.name);
+      // Recurring runs are always enqueued with `{}`. Jobs are matched by their exact args, so
+      // pass `{}` here too; leaving it out matches `[null]`, which never removes anything.
+      await api[namespace].del(queue, action.name, {});
+      await api[namespace].delDelayed(queue, action.name, {});
       await api[namespace].enqueueIn(
         action.task.frequency,
         action.name,
@@ -625,7 +627,13 @@ export class Actions extends Initializer {
 
   /**
    * Stop a task with a frequency by removing it from all possible queues (regular or delayed).
+   * A run already in progress finishes and schedules the next one, and the scheduler enqueues
+   * every recurring task again when it next boots.
    * Will throw an error if redis cannot be reached.
+   *
+   * @param actionName - The name of an action with a `task.frequency`.
+   * @returns The number of queued and delayed runs removed. 0 if the action has no frequency.
+   * @throws {TypedError} With `ErrorType.CONNECTION_TASK_DEFINITION` if no action has that name.
    */
   stopRecurrentAction = async (actionName: string): Promise<number> => {
     const action = api.actions.actions.find(
@@ -638,20 +646,22 @@ export class Actions extends Initializer {
       });
     }
     if (action.task && action.task.frequency && action.task.frequency > 0) {
-      let removedCount = 0;
-      const count = await api[namespace].del(
-        action.task.queue ?? DEFAULT_QUEUE,
-        action.name,
-        undefined,
-        1,
-      );
-      removedCount = removedCount + count;
+      const queue = action.task.queue ?? DEFAULT_QUEUE;
+      const removedFromQueue = await api[namespace].del(queue, action.name, {});
       const timestamps = await api[namespace].delDelayed(
-        action.task.queue ?? DEFAULT_QUEUE,
+        queue,
         action.name,
+        {},
       );
-      removedCount = removedCount + timestamps.length;
-      return removedCount;
+      // QueueLock's key normally goes away when a worker picks the job up. The job we just
+      // removed never will be, so clear the key; otherwise it would block the next
+      // `enqueueAllRecurrent()` until it expires.
+      if (removedFromQueue > 0) {
+        await api[namespace].delLock(
+          `lock:${action.name}:${queue}:${JSON.stringify([{}])}`,
+        );
+      }
+      return removedFromQueue + timestamps.length;
     }
     return 0;
   };
