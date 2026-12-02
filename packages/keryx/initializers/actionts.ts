@@ -581,17 +581,19 @@ export class Actions extends Initializer {
 
   /**
    * Ensures that an action which has a frequency is either running, or already enqueued.
+   * The next run is scheduled on the action's own `task.queue` (falling back to `DEFAULT_QUEUE`).
    * Will throw an error if redis cannot be reached.
    */
   enqueueRecurrent = async (action: Action) => {
     if (action.task && action.task.frequency && action.task.frequency > 0) {
-      await api[namespace].del(action.task.queue, action.name);
-      await api[namespace].delDelayed(action.task.queue, action.name);
+      const queue = action.task.queue ?? DEFAULT_QUEUE;
+      await api[namespace].del(queue, action.name);
+      await api[namespace].delDelayed(queue, action.name);
       await api[namespace].enqueueIn(
         action.task.frequency,
         action.name,
         {},
-        undefined,
+        queue,
         true,
       );
       logger.debug(`enqueued recurrent job ${action.name}`);
