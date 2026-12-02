@@ -1,0 +1,9 @@
+#!/bin/sh
+# Enforces Conventional Commits (https://www.conventionalcommits.org).
+# Installed by `bun install` via the "prepare" script in the root package.json,
+# which sets `git config core.hooksPath .githooks`.
+if ! command -v bun >/dev/null 2>&1; then
+  echo "commit-msg: bun not found; skipping Conventional Commits check" >&2
+  exit 0
+fi
+exec bun "$(git rev-parse --show-toplevel)/scripts/commitlint.ts" --file "$1"

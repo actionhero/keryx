@@ -138,6 +138,8 @@ cp example/frontend/.env.example example/frontend/.env
 bun dev
 ```
 
+Commits and PR titles must follow [Conventional Commits](https://www.conventionalcommits.org) (`feat(mcp): ...`, `fix(web): ...`). `bun install` installs a `commit-msg` hook that checks this, and CI checks PR titles.
+
 ## Production Builds
 
 ```bash
