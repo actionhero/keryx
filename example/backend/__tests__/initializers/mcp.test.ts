@@ -1709,13 +1709,14 @@ describe("mcp protocol version negotiation", () => {
     });
   }
 
-  test.each([
-    ...SUPPORTED_PROTOCOL_VERSIONS,
-  ])("initialize with supported version %s is echoed back", async (version) => {
-    const { status, negotiated } = await initialize(version);
-    expect(status).toBe(200);
-    expect(negotiated).toBe(version);
-  });
+  test.each([...SUPPORTED_PROTOCOL_VERSIONS])(
+    "initialize with supported version %s is echoed back",
+    async (version) => {
+      const { status, negotiated } = await initialize(version);
+      expect(status).toBe(200);
+      expect(negotiated).toBe(version);
+    },
+  );
 
   test("the newest version keryx negotiates is at least the current spec revision", async () => {
     const { status, negotiated } = await initialize(LATEST_PROTOCOL_VERSION);

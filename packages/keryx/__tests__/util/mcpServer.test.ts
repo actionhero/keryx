@@ -426,24 +426,24 @@ describe("mcpServer utilities (integration)", () => {
       }
     });
 
-    test.each([
-      "decline",
-      "cancel",
-    ] as const)("form elicitation returns %s", async (action) => {
-      const { client, transport } = buildClient({ form: {} });
-      client.setRequestHandler(ElicitRequestSchema, () => ({ action }));
-      await client.connect(transport);
+    test.each(["decline", "cancel"] as const)(
+      "form elicitation returns %s",
+      async (action) => {
+        const { client, transport } = buildClient({ form: {} });
+        client.setRequestHandler(ElicitRequestSchema, () => ({ action }));
+        await client.connect(transport);
 
-      try {
-        const result = await client.callTool({
-          name: "test-form-elicitation",
-          arguments: {},
-        });
-        expect(result.structuredContent).toEqual({ action });
-      } finally {
-        await transport.close();
-      }
-    });
+        try {
+          const result = await client.callTool({
+            name: "test-form-elicitation",
+            arguments: {},
+          });
+          expect(result.structuredContent).toEqual({ action });
+        } finally {
+          await transport.close();
+        }
+      },
+    );
 
     test("accepted form content that fails the Zod schema is a typed error", async () => {
       // Empty strings can fail MCP JSON Schema before Zod runs. A refine that is
@@ -723,14 +723,17 @@ describe("mcpServer utilities (integration)", () => {
           { nope: true },
         ]),
       ],
-    ])("%s returns -32600 Invalid Request with a null id", async (_label, payload) => {
-      const { status, body } = await postRaw(payload);
-      expect(status).toBe(400);
-      expect(body.jsonrpc).toBe("2.0");
-      expect(body.error?.code).toBe(-32600);
-      expect(body.error?.message).toContain("Invalid Request");
-      expect(body.id).toBe(null);
-    });
+    ])(
+      "%s returns -32600 Invalid Request with a null id",
+      async (_label, payload) => {
+        const { status, body } = await postRaw(payload);
+        expect(status).toBe(400);
+        expect(body.jsonrpc).toBe("2.0");
+        expect(body.error?.code).toBe(-32600);
+        expect(body.error?.message).toContain("Invalid Request");
+        expect(body.id).toBe(null);
+      },
+    );
 
     test("a well-formed initialize is still accepted, and a following notification returns 202", async () => {
       const initRes = await fetch(mcpUrl(), {
