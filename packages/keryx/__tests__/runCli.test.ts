@@ -107,3 +107,67 @@ describe("runCli", () => {
     expect(stdout.trim()).toBe("4.5.6");
   });
 });
+
+describe("runCli with unusual actions", () => {
+  let projectDir: string;
+
+  /** Run the CLI with `api.rootDir` pointed at a project holding `actionsSource`. */
+  async function runWithActions(argv: string[]) {
+    return runScript(
+      `import { api } from ${JSON.stringify(indexTs)};\n` +
+        `api.rootDir = ${JSON.stringify(projectDir)};\n` +
+        `await runCli({ name: "my-app", version: "1.0.0", argv: ${JSON.stringify(argv)} });`,
+    );
+  }
+
+  beforeAll(() => {
+    projectDir = fs.mkdtempSync(path.join(tmpDir, "project-"));
+    fs.mkdirSync(path.join(projectDir, "actions"));
+    const zodPath = Bun.resolveSync("zod", import.meta.dir);
+    fs.writeFileSync(
+      path.join(projectDir, "actions", "odd.ts"),
+      `import { z } from ${JSON.stringify(zodPath)};
+
+export class OddInputs {
+  name = "odd:inputs";
+  inputs = z.object({
+    name: z.string().describe("A normal input"),
+    "no-cache": z.string().optional(),
+    help: z.string().optional(),
+    quiet: z.string().optional(),
+  });
+  async run() { return {}; }
+}
+
+// Same name as a framework command
+export class Start {
+  name = "start";
+  inputs = z.object({});
+  async run() { return {}; }
+}
+`,
+    );
+  });
+
+  test("inputs whose names can't be flags are listed in help instead of breaking the CLI", async () => {
+    const { exitCode, stdout } = await runWithActions(["odd:inputs", "--help"]);
+
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("--name <string>");
+    expect(stdout).toContain("A normal input");
+    expect(stdout).toContain("Inputs not available from the CLI");
+    expect(stdout).toContain("no-cache:");
+    expect(stdout).toContain("help:");
+    expect(stdout).toContain("quiet:");
+    expect(stdout).not.toContain("--no-cache");
+  });
+
+  test("an action named like a framework command is skipped with a warning", async () => {
+    const { exitCode, stdout, stderr } = await runWithActions(["--help"]);
+
+    expect(exitCode).toBe(0);
+    expect(stderr).toContain('Skipping CLI command for action "start"');
+    expect(stdout).toContain("odd:inputs");
+    expect(stdout).toContain("Run the server");
+  });
+});

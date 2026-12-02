@@ -33,7 +33,6 @@
         "@keryxjs/resque-admin": "workspace:*",
         "@keryxjs/sentry": "workspace:*",
         "@keryxjs/tracing": "workspace:*",
-        "commander": "^14.0.3",
         "drizzle-orm": "^0.45.4",
         "drizzle-zod": "^0.8.3",
         "keryx": "workspace:*",
@@ -74,18 +73,19 @@
     },
     "packages/keryx": {
       "name": "keryx",
-      "version": "0.53.1",
+      "version": "0.55.0",
       "bin": {
         "keryx": "keryx.ts",
       },
       "dependencies": {
+        "@crustjs/core": "^0.6.1",
+        "@crustjs/extensions": "^0.6.1",
         "@modelcontextprotocol/sdk": "^1.32.2",
         "@opentelemetry/api": "^1.9.1",
         "@opentelemetry/sdk-metrics": "^2.12.1",
         "@types/ioredis-mock": "^8.2.8",
         "@types/mustache": "^4.2.6",
         "@types/pg": "^8.23.1",
-        "commander": "^14.0.3",
         "ioredis": "^5.11.1",
         "ioredis-mock": "^9.0.0",
         "mustache": "^4.2.0",
@@ -311,6 +311,18 @@
     "@codemirror/streamparser": ["@codemirror/streamparser@6.0.0", "", {}, "sha512-JTFPF6xrfjt0mnfGPgzcLiMwYmvIyNaoizp8BYzv8FE8KrT6GBGDZ190rtt+O7Wke3gG/MFHyiY9YGNeimof4w=="],
 
     "@codemirror/view": ["@codemirror/view@6.44.2", "", { "dependencies": { "@codemirror/state": "^6.7.0", "crelt": "^1.0.6", "style-mod": "^4.1.0", "w3c-keyname": "^2.2.4" } }, "sha512-7yxTh7+iCbxIV9QCJAVlkYjWV/TCHD0zmLIaIR3NOb47YpCWwVUuFUnHwkRC3z+8cXNgeJzrCy4QtlR3fVt5kg=="],
+
+    "@crustjs/core": ["@crustjs/core@0.6.1", "", { "dependencies": { "@crustjs/utils": "^0.3.1" }, "peerDependencies": { "typescript": ">=5.9.0" }, "optionalPeers": ["typescript"] }, "sha512-lp5txkeFgbLkkhjj3lkbbXuT4PpTPIbgkotB/ihFoosfgMNPklZARz+Ag94ncT+3MZppg5MqjNHiOXSL4VO5aw=="],
+
+    "@crustjs/extensions": ["@crustjs/extensions@0.6.1", "", { "dependencies": { "@crustjs/prompts": "^0.3.1", "@crustjs/store": "^0.5.1", "@crustjs/style": "^0.4.1", "@crustjs/utils": "^0.3.1" }, "peerDependencies": { "@crustjs/core": "^0.6.1", "typescript": ">=5.9.0" }, "optionalPeers": ["typescript"] }, "sha512-u4GClgnuuTqGJBcOe7YnhESgrxQBWs3JzqcnGnR572jNYexoMWrpN4uTvXfsVJV3zgHixhJEP9Ov/f0u0RS9AA=="],
+
+    "@crustjs/prompts": ["@crustjs/prompts@0.3.1", "", { "dependencies": { "@crustjs/style": "^0.4.1", "@crustjs/utils": "^0.3.1" }, "peerDependencies": { "typescript": ">=5.9.0" }, "optionalPeers": ["typescript"] }, "sha512-OPkj2Z7dBPXuspPP4/Oq+jx09b9XbJK62jxgiOBDSnX0EEj8ZtRYa3fb6d7Ojlf2kiOA5Qm0L4WO/4Au61arYg=="],
+
+    "@crustjs/store": ["@crustjs/store@0.5.1", "", { "dependencies": { "@crustjs/utils": "^0.3.1" }, "peerDependencies": { "typescript": ">=5.9.0" }, "optionalPeers": ["typescript"] }, "sha512-JxldpaoxPk9uDLADbkRm5jrpmbm8jzH2m75VZcQ1/RHIBNXViQEwDmx5ZVhBSLfb/nLlMdECQ41squ1a3H7tkA=="],
+
+    "@crustjs/style": ["@crustjs/style@0.4.1", "", { "peerDependencies": { "typescript": ">=5.9.0" }, "optionalPeers": ["typescript"] }, "sha512-wivZ77KOyzqnxVipu9CzVeYIvtSpilt+KVCRdppVpD80wCiJ07h0/MUflQ1Rj3bHuWu8Qkbsf8m8fr940XoXVw=="],
+
+    "@crustjs/utils": ["@crustjs/utils@0.3.1", "", {}, "sha512-RWbZ3UWl6Psy9Qvz6JWdip7XMBWNPpn3CA8OR29dzvMVJbfy/U5VaSCSBkqV/0mYcan6YQ31ghK5Bs+Fx2B9Hw=="],
 
     "@docsearch/css": ["@docsearch/css@3.8.2", "", {}, "sha512-y05ayQFyUmCXze79+56v/4HpycYF3uFqB78pLPrSV5ZKAlDuIAAJNhaRi8tTdRNXh05yxX/TyNnzD6LwSM89vQ=="],
 
@@ -905,8 +917,6 @@
     "color-name": ["color-name@1.1.4", "", {}, "sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA=="],
 
     "comma-separated-tokens": ["comma-separated-tokens@2.0.3", "", {}, "sha512-Fu4hJdvzeylCfQPp9SGWidpzrMs7tTrlu6Vb8XGaRGck8QSNZJJp538Wrb60Lax4fPwR64ViY468OIUTbRlGZg=="],
-
-    "commander": ["commander@14.0.3", "", {}, "sha512-H+y0Jo/T1RZ9qPP4Eh1pkcQcLRglraJaSLoyOtHxu6AapkjWVCy2Sit1QQ4x3Dng8qDlSsZEet7g5Pq06MvTgw=="],
 
     "content-disposition": ["content-disposition@1.1.0", "", {}, "sha512-5jRCH9Z/+DRP7rkvY83B+yGIGX96OYdJmzngqnw2SBSxqCFPd0w2km3s5iawpGX8krnwSGmF0FW5Nhr0Hfai3g=="],
 

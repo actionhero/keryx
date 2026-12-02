@@ -178,10 +178,23 @@ Action inputs map directly to CLI flags. Required inputs in your Zod schema beco
 bunx keryx user:create --name evan --email "evan@example.com" --password secret
 ```
 
+Every flag takes a value, passed as a string: Zod coerces and validates it when the action runs, so a boolean input is `--admin true`, not a bare `--admin`.
+
 Run `--help` on any action to see its available parameters:
 
 ```bash
 bunx keryx user:create --help
+```
+
+A few input names can't be CLI flags: `help`, `h`, `quiet` and `q` (the CLI uses them), names starting with `no-` (reserved for turning boolean flags off), integer names, and names containing spaces or `=`. Those inputs are left off the command and listed in its `--help` under "Inputs not available from the CLI"; the action still works over HTTP, WebSocket and MCP. An action named like a framework command (`start`, `generate`, and so on) gets no CLI command, and the CLI prints a warning.
+
+### Help, Version and Typos
+
+`--help` (or `-h`) works on every command, and `--version` (or `-v`) prints the version from your `package.json`. Running `keryx` with no command prints help to stderr and exits with code 1. A mistyped command suggests the closest match:
+
+```bash
+bunx keryx usr:create
+# Unknown command "usr:create". Did you mean "user:create"?
 ```
 
 ### Quiet Mode
@@ -220,4 +233,4 @@ await runCli({
 
 `runCli()` also takes an optional `argv` array, which it parses instead of the process's arguments.
 
-Projects created before Keryx 0.54 call `buildProgram()` and then `program.parse()`. That still works, but `buildProgram()` is deprecated because it returns the argument parser's own type, which Keryx may replace. Run `bunx keryx upgrade` to switch your `keryx.ts` to `runCli()`.
+Projects created before Keryx 0.54 call `buildProgram()` and then `program.parse()`. That still works, but `buildProgram()` is deprecated: run `bunx keryx upgrade` to switch your `keryx.ts` to `runCli()`. Since Keryx 0.55 the CLI is built on [Crust](https://crustjs.com) instead of Commander, and `buildProgram()` returns an object with only `parse()` and `parseAsync()`, so code that added its own Commander commands or options to the program no longer works.

@@ -37,6 +37,23 @@ describe("CLI", () => {
     expect(stdout.toString()).toContain(pkg.version);
   });
 
+  test('"-v" is a short alias for "--version"', async () => {
+    const { stdout, exitCode } = await $`./keryx.ts -v`.quiet();
+
+    expect(exitCode).toBe(0);
+    expect(stdout.toString().trim()).toBe(pkg.version);
+  });
+
+  test("a mistyped command suggests the closest one", async () => {
+    const { stdout, stderr, exitCode } = await $`./keryx.ts usr:create`
+      .quiet()
+      .nothrow();
+
+    expect(exitCode).toBe(1);
+    expect(stdout).toBeEmpty();
+    expect(stderr.toString()).toContain('Did you mean "user:create"?');
+  });
+
   test('actions with inputs can be described with "--help"', async () => {
     const { stdout, stderr, exitCode } =
       await $`./keryx.ts "user:create" --help`.quiet();
@@ -44,11 +61,11 @@ describe("CLI", () => {
     expect(exitCode).toBe(0);
     expect(stderr).toBeEmpty();
 
-    expect(stdout.toString()).toContain("--name <value>");
+    expect(stdout.toString()).toContain("--name <string>");
     expect(stdout.toString()).toContain("The user's name");
-    expect(stdout.toString()).toContain("--email <value>");
+    expect(stdout.toString()).toContain("--email <string>");
     expect(stdout.toString()).toContain("The user's email");
-    expect(stdout.toString()).toContain("--password <value>");
+    expect(stdout.toString()).toContain("--password <string>");
     expect(stdout.toString()).toContain("The user's password");
   });
 
@@ -93,7 +110,7 @@ describe("CLI", () => {
 
       expect(exitCode).toBe(1);
       expect(stdout).toBeEmpty();
-      expect(stderr.toString()).toContain("unknown command 'foo'");
+      expect(stderr.toString()).toContain('Unknown command "foo"');
     });
 
     test("action param missing", async () => {
@@ -104,9 +121,7 @@ describe("CLI", () => {
           .nothrow();
 
       expect(exitCode).toBe(1);
-      expect(stderr.toString()).toContain(
-        "required option '--password <value>' not specified",
-      );
+      expect(stderr.toString()).toContain('Missing required flag "--password"');
       expect(stdout).toBeEmpty();
     });
 

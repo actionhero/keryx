@@ -131,7 +131,7 @@ The `messageId` is echoed back so the client can match responses to requests. We
 
 ### CLI
 
-Every action is automatically registered as a CLI command via [Commander](https://github.com/tj/commander.js). The Zod schema's field names become `--flags`, descriptions become help text, and required vs optional fields are enforced.
+Every action is automatically registered as a CLI command via [Crust](https://crustjs.com). The Zod schema's field names become `--flags`, descriptions become help text, and required vs optional fields are enforced. Every flag takes a value (`--flag value`); Zod coerces and validates it when the action runs.
 
 ```bash
 ./keryx.ts "user:create" \

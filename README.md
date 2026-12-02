@@ -123,7 +123,7 @@ bun install
 bun dev
 ```
 
-Requires Bun, PostgreSQL, and Redis. See the [Getting Started guide](https://keryxjs.com/guide/) for full setup instructions (including running without Postgres or Redis for quick prototypes).
+Requires Bun 1.4 or newer, PostgreSQL, and Redis. See the [Getting Started guide](https://keryxjs.com/guide/) for full setup instructions (including running without Postgres or Redis for quick prototypes).
 
 ### Developing the framework itself
 
@@ -175,7 +175,7 @@ Enabled by default. Clients send JSON messages with `{ messageType: "action", ac
 
 ### CLI Actions
 
-Enabled by default. Every action is registered as a CLI command via [Commander](https://github.com/tj/commander.js). The Zod schema generates `--flags` and `--help` text automatically:
+Enabled by default. Every action is registered as a CLI command via [Crust](https://crustjs.com). The Zod schema generates `--flags` and `--help` text automatically:
 
 ```bash
 ./keryx.ts "user:create" --name evan --email "evantahler@gmail.com" --password password -q | jq
