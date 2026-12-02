@@ -8,7 +8,7 @@ import {
   test,
 } from "bun:test";
 import { z } from "zod";
-import { Action, api, Connection, logger } from "../../api";
+import { Action, api, Connection, config, logger } from "../../api";
 import { DEFAULT_QUEUE } from "../../classes/Action";
 import { HOOK_TIMEOUT, waitFor } from "./../setup";
 
@@ -154,6 +154,8 @@ describe("recurring task locks (issue #554)", () => {
     const job = api.resque.jobs.recurring_test_action;
     expect(job.plugins).toEqual(["DelayQueueLock", "QueueLock", "JobLock"]);
     expect(job.pluginOptions?.JobLock).toEqual({
+      lockTimeout: 30,
+      renewLock: true,
       reEnqueue: true,
       enqueueTimeout: 30_000,
     });
@@ -289,6 +291,38 @@ describe("with workers and scheduler", () => {
     await waitFor(() => runs.length > 0);
     expect(runs.length).toBeGreaterThan(0);
   });
+
+  test("a recurring run longer than recurringLockTimeout keeps its lock", async () => {
+    const originalLockTimeout = config.tasks.recurringLockTimeout;
+    config.tasks.recurringLockTimeout = 1000;
+    const lockSeenDuringRun: string[] = [];
+
+    class LongRecurringAction implements Action {
+      name = "recurring_test_action";
+      task = { frequency: 60_000, queue: DEFAULT_QUEUE };
+      run = async () => {
+        await Bun.sleep(2500);
+        lockSeenDuringRun.push(...Object.keys(await api.actions.locks()));
+      };
+    }
+
+    try {
+      const instance = new LongRecurringAction();
+      api.resque.jobs[instance.name] = api.resque.wrapActionAsJob(instance);
+      api.actions.actions.push(instance);
+
+      await api.resque.startWorkers();
+      await api.resque.startScheduler();
+      await waitFor(() => lockSeenDuringRun.length > 0, { timeout: 10_000 });
+
+      // Without renewal, the 1s lock would have expired before the run checked
+      expect(lockSeenDuringRun).toContain(
+        "workerslock:recurring_test_action:default:[{}]",
+      );
+    } finally {
+      config.tasks.recurringLockTimeout = originalLockTimeout;
+    }
+  }, 20_000);
 
   test("task actions receive a task-typed connection with an empty session (fresh start)", async () => {
     let sessionData: Record<string, any> | undefined;

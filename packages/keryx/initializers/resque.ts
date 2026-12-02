@@ -466,9 +466,16 @@ export class Resque extends Initializer {
       job.plugins!.push("DelayQueueLock");
       job.plugins!.push("QueueLock");
       job.plugins!.push("JobLock");
-      // If another run still holds the lock (or a dead worker left it behind), try again one
-      // interval later instead of dropping the job, which would end the recurring chain.
+      // - renewLock + a short lockTimeout: a running job keeps extending its lock, so a lock left
+      //   by a worker that died mid-run expires within `recurringLockTimeout`, not an hour.
+      // - reEnqueue: if another run still holds the lock (or a dead worker left it behind), try
+      //   again one interval later instead of dropping the job, which would end the chain.
       job.pluginOptions!.JobLock = {
+        lockTimeout: Math.max(
+          1,
+          Math.ceil(config.tasks.recurringLockTimeout / 1000),
+        ),
+        renewLock: true,
         reEnqueue: true,
         enqueueTimeout: action.task.frequency,
       };

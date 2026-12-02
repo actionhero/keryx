@@ -23,4 +23,11 @@ export const configTasks = {
   stuckWorkerTimeout: 1000 * 60 * 60,
   // should the scheduler automatically try to retry failed tasks which were failed due to being 'stuck'?
   retryStuckJobs: false,
+  // How long (ms) the lock that stops a recurring task from running twice at once lasts. A running
+  // task keeps renewing it, so this only matters when a process dies mid-run: the task is blocked
+  // until the lock expires. Keep it longer than the longest your event loop can be blocked.
+  recurringLockTimeout: await loadFromEnvIfSet(
+    "TASK_RECURRING_LOCK_TIMEOUT",
+    30_000,
+  ),
 };
