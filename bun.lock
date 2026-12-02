@@ -74,7 +74,7 @@
     },
     "packages/keryx": {
       "name": "keryx",
-      "version": "0.54.2",
+      "version": "0.55.1",
       "bin": {
         "keryx": "keryx.ts",
       },
@@ -89,7 +89,7 @@
         "ioredis": "^5.11.1",
         "ioredis-mock": "^9.0.0",
         "mustache": "^4.2.0",
-        "node-resque": "^9.7.1",
+        "node-resque": "^9.8.0",
         "pg": "^8.23.1",
         "ts-morph": "^28.0.0",
         "typescript": "^7.0.2",
@@ -1318,7 +1318,7 @@
 
     "node-addon-api": ["node-addon-api@7.1.1", "", {}, "sha512-5m3bsyrjFWE1xf7nz7YXdN4udnVtXK6/Yfgn5qnahL6bCkf2yKt4k3nuTKAtT4r3IG8JNR2ncsIMdZuAzJjHQQ=="],
 
-    "node-resque": ["node-resque@9.7.1", "", { "dependencies": { "ioredis": "^5.10.1" } }, "sha512-212+nLBtnnB1ydL3viCW4uZ2ChCWYLSq9ZLHCz8MxdwYTr64NqjWJkzLRaS0BZa1DLLk3FCCDuo806xC5pnHjw=="],
+    "node-resque": ["node-resque@9.8.0", "", { "dependencies": { "ioredis": "^5.10.1" } }, "sha512-LmoXXpozFGdfXj2DV5Sd8am8gXpp0QAkZEVDFjqOVAY0xwEoBWeymzKi4xTgLo3TxeHZ14SnM9oU+vJht7pyUw=="],
 
     "object-assign": ["object-assign@4.1.1", "", {}, "sha512-rJgTQnkUnH1sFw8yT6VSU3zD3sWmu6sZhIseY8VX+GRu3P6F7Fu+JNDoXfklElbLJSnc3FUQHVe4cU5hj+BcUg=="],
 
