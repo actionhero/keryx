@@ -7,7 +7,7 @@ process.env.LOG_LEVEL ??= "info";
 process.env.PROCESS_NAME = "admin-dev";
 process.env.TASK_PROCESSORS = "0";
 
-const { buildProgram, config } = await import("keryx");
+const { runCli, config } = await import("keryx");
 const { adminPlugin } = await import("./index");
 const { demoPlugin } = await import("./demo/plugin");
 const pkg = (await import("./package.json")).default;
@@ -37,12 +37,10 @@ console.warn(
   `⚠️  Dev mode: every visitor gets the "${devRole}" admin role with no authentication. Never run this configuration anywhere real.`,
 );
 
-const program = await buildProgram({
+await runCli({
   name: pkg.name,
   description: pkg.description ?? "",
   version: pkg.version,
 });
-
-program.parse();
 
 export {};

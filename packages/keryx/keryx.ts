@@ -1,12 +1,10 @@
 #! /usr/bin/env bun
 
 import pkg from "./package.json";
-import { buildProgram } from "./util/cli";
+import { runCli } from "./util/cli";
 
-const program = await buildProgram({
+await runCli({
   name: pkg.name,
   description: pkg.description,
   version: pkg.version,
 });
-
-program.parse();

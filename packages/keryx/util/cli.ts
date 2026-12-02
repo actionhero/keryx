@@ -15,15 +15,71 @@ import {
 } from "./scaffold";
 import { upgradeProject } from "./upgrade";
 
+/** Options for {@link runCli}. */
+export interface RunCliOptions {
+  /** Program name shown in help output, usually `name` from `package.json`. */
+  name: string;
+  /** One-line program description shown in help output. Defaults to `""`. */
+  description?: string;
+  /** Version printed by `--version`, usually `version` from `package.json`. */
+  version: string;
+  /**
+   * Arguments to parse, without the runtime and script path (e.g.
+   * `["generate", "action", "hello"]`). Defaults to the current process's
+   * arguments (`process.argv.slice(2)`).
+   */
+  argv?: readonly string[];
+}
+
+/**
+ * Run the Keryx CLI: register every framework command and one command per
+ * action, parse the arguments, and run the matching command. This is the entry
+ * point that `keryx.ts` files call.
+ *
+ * The argument parser behind it is an implementation detail and may change
+ * between versions; nothing it exposes is part of this function's contract.
+ *
+ * Commands that finish (e.g. `generate`, `upgrade`, or an action) usually exit
+ * the process themselves, so code after `await runCli()` is not guaranteed to
+ * run. For `start`, the promise resolves once the server has started.
+ *
+ * @param opts - Program metadata from `package.json`, plus optional `argv` to
+ *   parse instead of the current process's arguments (useful in tests).
+ */
+export async function runCli(opts: RunCliOptions): Promise<void> {
+  const program = await buildProgramInternal({
+    name: opts.name,
+    description: opts.description ?? "",
+    version: opts.version,
+  });
+
+  if (opts.argv) {
+    await program.parseAsync([...opts.argv], { from: "user" });
+  } else {
+    await program.parseAsync();
+  }
+}
+
 /**
  * Build a Commander program with all Keryx CLI commands registered.
- * Both the framework's own `keryx.ts` and scaffolded project `keryx.ts` files
- * call this function to ensure a consistent CLI experience.
+ *
+ * @deprecated Use {@link runCli} instead. `buildProgram()` returns a Commander
+ *   `Command`, which ties your project to Keryx's choice of argument parser;
+ *   it will be removed in a future version. Replace
+ *   `(await buildProgram(opts)).parse()` with `await runCli(opts)`.
  *
  * @param opts - Program metadata (name, description, version) from `package.json`
  * @returns A configured Commander program ready to call `.parse()`
  */
 export async function buildProgram(opts: {
+  name: string;
+  description: string;
+  version: string;
+}): Promise<Command> {
+  return buildProgramInternal(opts);
+}
+
+async function buildProgramInternal(opts: {
   name: string;
   description: string;
   version: string;
