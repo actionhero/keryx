@@ -4,6 +4,7 @@ import path from "path";
 import type {
   ClassDeclaration,
   ClassExpression,
+  Node,
   SourceFile,
   SyntaxKind,
   Type,
@@ -34,13 +35,22 @@ export type JSONSchema = {
 /**
  * Convert a ts-morph Type to JSON Schema format.
  *
+ * Object properties are typed through their declaration when they have one. Properties
+ * synthesized by a mapped type (e.g. the keys of `Record<"a" | "b", string>`) have no
+ * declaration, so they are typed at `location` instead. A string index signature
+ * (`Record<string, T>`, `{ [key: string]: T }`) becomes `additionalProperties`.
+ *
  * @param type - The ts-morph Type to convert
  * @param visited - Set of type text strings already visited (prevents infinite recursion for circular types)
+ * @param location - Any node in the project the type came from (typically the action
+ *   class). Needed to type properties that have no declaration of their own; when
+ *   omitted, such properties are left out of the schema.
  * @returns A JSON Schema representation of the type
  */
 export function typeToJsonSchema(
   type: Type,
   visited: Set<string> = new Set(),
+  location?: Node,
 ): JSONSchema {
   const typeText = type.getText();
 
@@ -56,7 +66,7 @@ export function typeToJsonSchema(
   ) {
     const typeArgs = type.getTypeArguments();
     if (typeArgs.length > 0) {
-      return typeToJsonSchema(typeArgs[0], visited);
+      return typeToJsonSchema(typeArgs[0], visited, location);
     }
   }
 
@@ -96,7 +106,7 @@ export function typeToJsonSchema(
     if (elementType) {
       return {
         type: "array",
-        items: typeToJsonSchema(elementType, visited),
+        items: typeToJsonSchema(elementType, visited, location),
       };
     }
     return { type: "array" };
@@ -108,10 +118,12 @@ export function typeToJsonSchema(
     // Filter out undefined for optional properties
     const nonUndefinedTypes = unionTypes.filter((t) => !t.isUndefined());
     if (nonUndefinedTypes.length === 1) {
-      return typeToJsonSchema(nonUndefinedTypes[0], visited);
+      return typeToJsonSchema(nonUndefinedTypes[0], visited, location);
     }
     return {
-      oneOf: nonUndefinedTypes.map((t) => typeToJsonSchema(t, visited)),
+      oneOf: nonUndefinedTypes.map((t) =>
+        typeToJsonSchema(t, visited, location),
+      ),
     };
   }
 
@@ -135,26 +147,19 @@ export function typeToJsonSchema(
       // Skip internal properties
       if (propName.startsWith("_")) continue;
 
-      // Try to get the type - use getTypeAtLocation if declaration exists, otherwise use getDeclaredType
-      let propType: Type | undefined;
-      const valueDecl = prop.getValueDeclaration();
-      if (valueDecl) {
-        propType = prop.getTypeAtLocation(valueDecl);
-      } else {
-        // For computed types without a direct declaration, get the type from declarations
-        const declarations = prop.getDeclarations();
-        if (declarations.length > 0) {
-          propType = prop.getTypeAtLocation(declarations[0]);
-        }
-      }
-
-      if (!propType) continue;
+      // Type the property through its declaration. Properties synthesized by a
+      // mapped type (the keys of `Record<"a" | "b", T>`) have none, so fall back
+      // to the node we are inferring from.
+      const declaration =
+        prop.getValueDeclaration() ?? prop.getDeclarations()[0] ?? location;
+      if (!declaration) continue;
+      const propType = prop.getTypeAtLocation(declaration);
 
       // Skip methods — they are not JSON-serializable data and would otherwise
       // leak into the response schema as empty objects (e.g. a `toJSON` helper).
       if (propType.getCallSignatures().length > 0) continue;
 
-      properties[propName] = typeToJsonSchema(propType, newVisited);
+      properties[propName] = typeToJsonSchema(propType, newVisited, location);
 
       // Check if property is optional
       if (!prop.isOptional()) {
@@ -169,6 +174,16 @@ export function typeToJsonSchema(
 
     if (required.length > 0) {
       schema.required = required;
+    }
+
+    // `Record<string, T>` and `{ [key: string]: T }` allow keys beyond the named ones
+    const indexType = type.getStringIndexType();
+    if (indexType) {
+      schema.additionalProperties = typeToJsonSchema(
+        indexType,
+        newVisited,
+        location,
+      );
     }
 
     return schema;
@@ -458,7 +473,11 @@ export async function generateSwaggerSchemas(opts: {
 
       const returnType = getRunReturnType(classDecl, ts.SyntaxKind);
       if (returnType) {
-        responseSchemas[actionName] = typeToJsonSchema(returnType);
+        responseSchemas[actionName] = typeToJsonSchema(
+          returnType,
+          undefined,
+          classDecl,
+        );
       }
     }
   }
