@@ -110,7 +110,7 @@ export class UserDelete implements Action {
 
 ### `keryx upgrade`
 
-Update framework-owned files (config, built-in actions, OAuth templates) to match the installed version of Keryx.
+Update framework-owned files (config, built-in actions, OAuth templates, `keryx.ts`) to match the installed version of Keryx.
 
 ```bash
 bunx keryx upgrade
@@ -197,3 +197,27 @@ You can also set `CLI_QUIET=true` as an environment variable to make quiet mode 
 ### Error Output
 
 When an action throws a `TypedError`, the CLI includes the error's `message`, `type`, `key`, and `value` in the JSON output. Stack traces are included by default; set `CLI_INCLUDE_STACK_IN_ERRORS=false` to omit them.
+
+## The `keryx.ts` Entry Point
+
+Every project has a `keryx.ts` file that starts the CLI. Keryx owns this file: `keryx new` creates it and `keryx upgrade` keeps it current. It loads your project, then hands off to `runCli()`:
+
+```ts
+#! /usr/bin/env bun
+
+// Set rootDir before any framework code loads actions
+import "./index";
+
+import { runCli } from "keryx";
+import pkg from "./package.json";
+
+await runCli({
+  name: pkg.name,
+  description: pkg.description,
+  version: pkg.version,
+});
+```
+
+`runCli()` also takes an optional `argv` array, which it parses instead of the process's arguments.
+
+Projects created before Keryx 0.54 call `buildProgram()` and then `program.parse()`. That still works, but `buildProgram()` is deprecated because it returns the argument parser's own type, which Keryx may replace. Run `bunx keryx upgrade` to switch your `keryx.ts` to `runCli()`.

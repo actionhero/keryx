@@ -8,7 +8,7 @@ process.env.PROCESS_NAME = "resque-admin-dev";
 process.env.TASK_PROCESSORS = "1";
 process.env.RESQUE_ADMIN_SEED_DEMO ??= "1";
 
-const { buildProgram, config } = await import("keryx");
+const { runCli, config } = await import("keryx");
 const { resqueAdminPlugin } = await import("./index");
 const { demoPlugin } = await import("./demo/plugin");
 const pkg = (await import("./package.json")).default;
@@ -27,12 +27,10 @@ if (!process.env.RESQUE_ADMIN_PASSWORD) {
   );
 }
 
-const program = await buildProgram({
+await runCli({
   name: pkg.name,
   description: pkg.description ?? "",
   version: pkg.version,
 });
-
-program.parse();
 
 export {};

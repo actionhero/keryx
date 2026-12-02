@@ -3,13 +3,11 @@
 // Set rootDir before any framework code loads actions
 import "./index";
 
-import { buildProgram } from "keryx";
+import { runCli } from "keryx";
 import pkg from "./package.json";
 
-const program = await buildProgram({
+await runCli({
   name: pkg.name,
   description: pkg.description,
   version: pkg.version,
 });
-
-program.parse();
