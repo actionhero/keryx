@@ -117,6 +117,8 @@ One gotcha: an *empty* env var counts as unset for the `NODE_ENV` override. `DAT
 | `connectionString` | `DATABASE_URL`          | `""`    |
 | `autoMigrate`      | `DATABASE_AUTO_MIGRATE` | `true`  |
 
+With `autoMigrate` on, each process applies pending migrations at startup while holding a Postgres advisory lock, so processes that start together against the same database don't race. See [Deployment](./deployment.md#database-migrations).
+
 An empty `DATABASE_URL` (the default) or `"none"` runs without a database. Nothing connects, no migrations run, `api.db.enabled` is `false`, and `/status` reports the database check as `null` instead of failing. `withTransaction()`, `TransactionMiddleware`, and `zIdOrModel()` throw a clear `TypedError` if you call them anyway. Set a `postgres://` URL and the database comes back — no code changes.
 
 #### Advanced: Pool Tuning
