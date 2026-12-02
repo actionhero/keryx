@@ -1,10 +1,11 @@
 import os from "node:os";
-import { Command } from "commander";
+import { Command, type HelpConfiguration } from "commander";
 import path from "path";
 import { Action, api, CONNECTION_TYPE, Connection, RUN_MODE } from "../api";
 import { ExitCode } from "./../classes/ExitCode";
 import { TypedError } from "./../classes/TypedError";
 import { config } from "../config";
+import { ansi } from "./ansi";
 import { getValidTypes } from "./componentRegistry";
 import { generateComponent } from "./generate";
 import { globLoader } from "./glob";
@@ -79,12 +80,62 @@ export async function buildProgram(opts: {
   return buildProgramInternal(opts);
 }
 
+/**
+ * Colors for help output: bold cyan section titles, green command names, cyan
+ * options and yellow arguments. Commander strips them when stdout isn't a
+ * terminal, or when `NO_COLOR` or `FORCE_COLOR=0` is set (`FORCE_COLOR=1`
+ * forces them on).
+ */
+export const cliHelpStyles: HelpConfiguration = {
+  styleTitle: (str) => ansi.bold(ansi.cyan(str)),
+  styleCommandText: (str) => ansi.green(str),
+  styleSubcommandText: (str) => ansi.green(str),
+  styleOptionText: (str) => ansi.cyan(str),
+  styleArgumentText: (str) => ansi.yellow(str),
+};
+
+/**
+ * Color a Commander error message: a bold red `error:` prefix, and the
+ * "(Did you mean ...?)" hint in yellow. Returns `message` unchanged when
+ * `hasColors` is false.
+ */
+export function styleCliError(message: string, hasColors: boolean): string {
+  if (!hasColors) return message;
+  return message
+    .replace(/^error:/, ansi.bold(ansi.red("error:")))
+    .replace(/^\(Did you mean (.+)\?\)$/m, (_, name: string) =>
+      // Each helper ends with a full reset, so style the pieces separately.
+      [
+        ansi.yellow("(Did you mean "),
+        ansi.bold(ansi.yellow(name)),
+        ansi.yellow("?)"),
+      ].join(""),
+    );
+}
+
+/** Apply keryx's help and error colors to a Commander program. */
+function styleProgram(program: Command) {
+  program.configureHelp(cliHelpStyles);
+  program.configureOutput({
+    // Commander strips color from help but not from errors, so check here.
+    outputError: (str, write) =>
+      write(
+        styleCliError(
+          str,
+          program.configureOutput().getErrHasColors?.() ?? false,
+        ),
+      ),
+  });
+}
+
 async function buildProgramInternal(opts: {
   name: string;
   description: string;
   version: string;
 }): Promise<Command> {
   const program = new Command();
+  // Before any .command(): subcommands copy these settings when created.
+  styleProgram(program);
   program.name(opts.name);
   program.description(opts.description ?? "");
   program.version(opts.version);
