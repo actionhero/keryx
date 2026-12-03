@@ -236,17 +236,15 @@ It acquires a dedicated connection from the pool, runs `BEGIN`, calls your callb
 
 ### Passing Transactions to Ops Functions
 
-Use the `DbOrTransaction` type so helper functions accept either `api.db.db` (no transaction) or a `Transaction`:
+Give helper functions an optional `tx?: Transaction` parameter and fall back to `api.db.db` inside the function. Don't accept `api.db.db` as an argument: it's always available globally, so callers only ever need to pass a transaction.
 
 ```ts
-import { api, type DbOrTransaction } from "keryx";
+import { api, type Transaction } from "keryx";
 import { eq } from "drizzle-orm";
 import { users } from "../schema";
 
-export async function findUserByEmail(
-  email: string,
-  db: DbOrTransaction = api.db.db,
-) {
+export async function findUserByEmail(email: string, tx?: Transaction) {
+  const db = tx ?? api.db.db;
   const [user] = await db
     .select()
     .from(users)
@@ -259,10 +257,10 @@ export async function findUserByEmail(
 Now callers can use it with or without a transaction:
 
 ```ts
-// Without transaction — uses api.db.db
+// Without a transaction — uses api.db.db
 const user = await findUserByEmail("alice@example.com");
 
-// Inside TransactionMiddleware action
+// Inside a TransactionMiddleware action
 const user = await findUserByEmail(
   "alice@example.com",
   connection.metadata.transaction as Transaction,
