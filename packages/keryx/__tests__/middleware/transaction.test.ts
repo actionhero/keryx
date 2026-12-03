@@ -5,6 +5,7 @@ import { api, CONNECTION_TYPE, Connection } from "../../api";
 import { Action, type ActionMiddleware } from "../../classes/Action";
 import { ErrorType, TypedError } from "../../classes/TypedError";
 import { TransactionMiddleware } from "../../middleware/transaction";
+import type { Transaction } from "../../util/transaction";
 import { HOOK_TIMEOUT } from "../setup";
 
 const TABLE = "_keryx_tx_test";
@@ -254,5 +255,160 @@ describe("TransactionMiddleware", () => {
     const mw: ActionMiddleware = TransactionMiddleware;
     expect(typeof mw.runBefore).toBe("function");
     expect(typeof mw.runAfter).toBe("function");
+  });
+});
+
+describe("TransactionMiddleware afterCommit", () => {
+  /** Records each callback run along with the rows committed at that moment. */
+  let runs: Array<{ label: string; rows: number }> = [];
+
+  /** Inserts a row and registers an afterCommit callback, optionally failing after. */
+  class AfterCommitAction extends Action {
+    constructor(name: string, opts: { throwAfter?: boolean } = {}) {
+      super({
+        name,
+        middleware: [TransactionMiddleware],
+        inputs: z.object({ val: z.string() }),
+      });
+      this.throwAfter = opts.throwAfter ?? false;
+    }
+    throwAfter: boolean;
+
+    async run(params: { val: string }, connection: Connection) {
+      const tx = connection.metadata.transaction as Transaction;
+      await tx.execute(
+        sql`INSERT INTO ${sql.raw(TABLE)} (val) VALUES (${params.val})`,
+      );
+      tx.afterCommit(async () => {
+        runs.push({ label: params.val, rows: await countRows() });
+      });
+      if (this.throwAfter) {
+        throw new TypedError({
+          message: "intentional rollback",
+          type: ErrorType.CONNECTION_ACTION_RUN,
+        });
+      }
+      return { ok: true };
+    }
+  }
+
+  /** Calls an inner action, then inserts its own row after the inner one returns. */
+  class OuterAfterCommitAction extends Action {
+    constructor(name: string, innerName: string, throwAfter = false) {
+      super({
+        name,
+        middleware: [TransactionMiddleware],
+        inputs: z.object({}).passthrough(),
+      });
+      this.innerName = innerName;
+      this.throwAfter = throwAfter;
+    }
+    innerName: string;
+    throwAfter: boolean;
+
+    async run(_params: Record<string, unknown>, connection: Connection) {
+      const inner = await connection.act(this.innerName, { val: "inner" });
+      if (inner.error) throw inner.error;
+      // Inner runAfter has finished; its callback must still be pending.
+      const ranBeforeOuterCommit = runs.length;
+      const tx = connection.metadata.transaction as Transaction;
+      await tx.execute(
+        sql`INSERT INTO ${sql.raw(TABLE)} (val) VALUES ('outer')`,
+      );
+      tx.afterCommit(async () => {
+        runs.push({ label: "outer", rows: await countRows() });
+      });
+      if (this.throwAfter) {
+        throw new TypedError({
+          message: "outer rollback",
+          type: ErrorType.CONNECTION_ACTION_RUN,
+        });
+      }
+      return { ranBeforeOuterCommit };
+    }
+  }
+
+  test("runs callbacks after COMMIT, before act() resolves", async () => {
+    await truncate();
+    runs = [];
+    register(new AfterCommitAction("test:tx:ac-commit"));
+
+    const conn = new Connection(CONNECTION_TYPE.WEB, "tx-ac-1");
+    try {
+      const { error } = await conn.act("test:tx:ac-commit", { val: "row" });
+      expect(error).toBeUndefined();
+      // The callback saw the committed row through a separate pool connection.
+      expect(runs).toEqual([{ label: "row", rows: 1 }]);
+      expect(conn.metadata._txScope).toBeUndefined();
+    } finally {
+      conn.destroy();
+    }
+  });
+
+  test("discards callbacks on rollback", async () => {
+    await truncate();
+    runs = [];
+    register(
+      new AfterCommitAction("test:tx:ac-rollback", { throwAfter: true }),
+    );
+
+    const conn = new Connection(CONNECTION_TYPE.WEB, "tx-ac-2");
+    try {
+      const { error } = await conn.act("test:tx:ac-rollback", { val: "row" });
+      expect(error).toBeDefined();
+      expect(runs).toEqual([]);
+      expect(await countRows()).toBe(0);
+    } finally {
+      conn.destroy();
+    }
+  });
+
+  test("nested actions' callbacks wait for the outermost commit", async () => {
+    await truncate();
+    runs = [];
+    register(new AfterCommitAction("test:tx:ac-inner"));
+    register(
+      new OuterAfterCommitAction("test:tx:ac-outer", "test:tx:ac-inner"),
+    );
+
+    const conn = new Connection(CONNECTION_TYPE.WEB, "tx-ac-3");
+    try {
+      const { response, error } = (await conn.act("test:tx:ac-outer", {})) as {
+        response: { ranBeforeOuterCommit: number };
+        error?: TypedError;
+      };
+      expect(error).toBeUndefined();
+      expect(response.ranBeforeOuterCommit).toBe(0);
+      // Both callbacks ran in registration order, after both rows committed.
+      expect(runs).toEqual([
+        { label: "inner", rows: 2 },
+        { label: "outer", rows: 2 },
+      ]);
+    } finally {
+      conn.destroy();
+    }
+  });
+
+  test("nested actions' callbacks are discarded when the outer action rolls back", async () => {
+    await truncate();
+    runs = [];
+    register(new AfterCommitAction("test:tx:ac-inner2"));
+    register(
+      new OuterAfterCommitAction(
+        "test:tx:ac-outer-fail",
+        "test:tx:ac-inner2",
+        true,
+      ),
+    );
+
+    const conn = new Connection(CONNECTION_TYPE.WEB, "tx-ac-4");
+    try {
+      const { error } = await conn.act("test:tx:ac-outer-fail", {});
+      expect(error).toBeDefined();
+      expect(runs).toEqual([]);
+      expect(await countRows()).toBe(0);
+    } finally {
+      conn.destroy();
+    }
   });
 });

@@ -1,10 +1,13 @@
-import { drizzle } from "drizzle-orm/node-postgres";
 import type { PoolClient } from "pg";
-import { api, logger } from "../api";
+import { api } from "../api";
 import type { ActionMiddleware } from "../classes/Action";
 import type { Connection } from "../classes/Connection";
 import type { TypedError } from "../classes/TypedError";
-import { assertDatabaseEnabled, type Transaction } from "../util/transaction";
+import {
+  assertDatabaseEnabled,
+  beginTransaction,
+  type TransactionScope,
+} from "../util/transaction";
 
 /**
  * Action middleware that wraps the entire action execution in a database transaction.
@@ -15,16 +18,19 @@ import { assertDatabaseEnabled, type Transaction } from "../util/transaction";
  * instance (instead of `api.db.db`) for all queries that must be atomic.
  *
  * In `runAfter`, the transaction is committed on success or rolled back if the
- * action threw an error. The pool client is always released.
+ * action threw an error. The pool client is always released. After a commit,
+ * callbacks registered with `tx.afterCommit()` run in order (and are awaited
+ * before the response is sent); after a rollback they are discarded.
  *
  * **Re-entrant**: When a parent action already opened a transaction (e.g., via
  * `connection.act()` chaining), the middleware reuses the existing transaction
  * instead of opening a new one. Only the outermost middleware instance commits
- * or rolls back.
+ * or rolls back, and `afterCommit` callbacks registered by nested actions run only
+ * after that outermost commit.
  *
  * @example
  * ```ts
- * import { Action, HTTP_METHOD, TransactionMiddleware, type ActionParams, type Connection } from "keryx";
+ * import { Action, api, HTTP_METHOD, TransactionMiddleware, type ActionParams, type Connection } from "keryx";
  *
  * export class TransferFunds extends Action {
  *   constructor() {
@@ -40,6 +46,8 @@ import { assertDatabaseEnabled, type Transaction } from "../util/transaction";
  *     const tx = connection.metadata.transaction;
  *     await tx.update(accounts).set(...).where(eq(accounts.id, params.fromId));
  *     await tx.update(accounts).set(...).where(eq(accounts.id, params.toId));
+ *     // Runs only once the transfer has committed
+ *     tx.afterCommit(() => api.actions.enqueue("transfer:notify", { fromId: params.fromId }));
  *     return { success: true };
  *   }
  * }
@@ -60,10 +68,16 @@ export const TransactionMiddleware: ActionMiddleware = {
     if (depth > 0) return; // already inside a transaction — nothing to do
 
     const client: PoolClient = await api.db.pool.connect();
-    await client.query("BEGIN");
-    const tx = drizzle(client) as Transaction;
-    connection.metadata.transaction = tx;
+    let scope: TransactionScope;
+    try {
+      scope = await beginTransaction(client);
+    } catch (e) {
+      client.release();
+      throw e;
+    }
+    connection.metadata.transaction = scope.tx;
     connection.metadata._txClient = client;
+    connection.metadata._txScope = scope;
   },
 
   runAfter: async (
@@ -78,20 +92,20 @@ export const TransactionMiddleware: ActionMiddleware = {
     if (depth > 1) return;
 
     const client = connection.metadata._txClient as PoolClient | undefined;
-    if (!client) return;
+    const scope = connection.metadata._txScope as TransactionScope | undefined;
+    if (!client || !scope) return;
 
     try {
-      if (error) {
-        await client.query("ROLLBACK");
-        logger.debug("transaction rolled back");
-      } else {
-        await client.query("COMMIT");
-        logger.debug("transaction committed");
-      }
+      if (error) await scope.rollback();
+      else await scope.commit();
     } finally {
       client.release();
       connection.metadata.transaction = undefined;
       connection.metadata._txClient = undefined;
+      connection.metadata._txScope = undefined;
     }
+
+    // Runs only if COMMIT succeeded; errors are logged, never thrown.
+    await scope.runAfterCommit();
   },
 };

@@ -306,6 +306,46 @@ export class CreateUserWithWelcome extends Action {
 
 `connection.metadata` is preserved across nested `act()` calls (it resets only on the outermost call), so the child action sees the parent's `transaction`, `_txClient`, and any other metadata set by earlier middleware.
 
+### Running Work After Commit
+
+Enqueue a task inside a transaction and you've built a race. A worker can pick up the job before `COMMIT`, look for the row, and find nothing — or the transaction rolls back and the job runs for a row that never existed. Register the side effect with `tx.afterCommit()` instead:
+
+```ts
+await withTransaction(async (tx) => {
+  const [message] = await tx.insert(messages).values(input).returning();
+  tx.afterCommit(() =>
+    api.actions.enqueue("message:deliver", { id: message.id }),
+  );
+});
+```
+
+The same method is on `connection.metadata.transaction` inside a `TransactionMiddleware` action. The rules:
+
+- Callbacks run one at a time, in the order you registered them, after `COMMIT` succeeds and the pool connection is released. `withTransaction()` and `TransactionMiddleware` both wait for them before returning, so keep them short — enqueue the job, don't do the job.
+- On rollback, every callback is discarded.
+- With nested actions, callbacks registered by a child action join the outermost transaction and run only when it commits.
+- A callback that throws is logged, and the remaining callbacks still run. The commit already happened, so the error isn't re-thrown.
+- Calling `afterCommit()` on a transaction that has already committed or rolled back throws a `TypedError`.
+
+Ops functions that take a `DbOrTransaction` don't know whether they were handed a transaction. Use the standalone `afterCommit(db, fn)` helper: given a transaction, it defers `fn` until commit; given `api.db.db`, the write is already committed, so it awaits `fn` immediately and lets errors propagate.
+
+```ts
+import { afterCommit, api, type DbOrTransaction } from "keryx";
+
+export async function sendMessage(
+  input: NewMessage,
+  db: DbOrTransaction = api.db.db,
+) {
+  const [message] = await db.insert(messages).values(input).returning();
+  await afterCommit(db, () =>
+    api.actions.enqueue("message:deliver", { id: message.id }),
+  );
+  return message;
+}
+```
+
+`isTransaction(db)` tells you which one you have, if you need to branch yourself.
+
 ## Schema Introspection
 
 Most of the time you import the table you need and get on with it:
