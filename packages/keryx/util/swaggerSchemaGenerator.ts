@@ -32,8 +32,60 @@ export type JSONSchema = {
   description?: string;
 };
 
+/** Sort rank of each JSON Schema `type` among a union's members; unknown types sort last. */
+const UNION_TYPE_ORDER = [
+  "string",
+  "number",
+  "boolean",
+  "object",
+  "array",
+  "null",
+];
+
+function unionTypeRank(schema: JSONSchema): number {
+  const rank = UNION_TYPE_ORDER.indexOf(schema.type ?? "");
+  return rank === -1 ? UNION_TYPE_ORDER.length : rank;
+}
+
+/** Compare by UTF-16 code units, not locale, so the order is the same on every machine. */
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Order two members of a union's `oneOf` so the result doesn't depend on
+ * TypeScript's internal type IDs. Members are grouped by JSON type (string,
+ * number, boolean, object, array, null); within a type, the wide type comes
+ * before its literals (`string` before `"a"`), literals are ordered by value,
+ * and anything else (objects, arrays) by its serialized schema.
+ *
+ * @param a - A member schema
+ * @param b - Another member schema
+ * @returns A negative number if `a` sorts first, positive if `b` does, else 0
+ */
+export function compareUnionMembers(a: JSONSchema, b: JSONSchema): number {
+  const byType = unionTypeRank(a) - unionTypeRank(b);
+  if (byType !== 0) return byType;
+
+  const aIsLiteral = "const" in a;
+  const bIsLiteral = "const" in b;
+  if (aIsLiteral !== bIsLiteral) return aIsLiteral ? 1 : -1;
+
+  if (aIsLiteral && bIsLiteral) {
+    if (typeof a.const === "number" && typeof b.const === "number") {
+      return a.const - b.const;
+    }
+    return compareStrings(String(a.const), String(b.const));
+  }
+
+  return compareStrings(JSON.stringify(a), JSON.stringify(b));
+}
+
 /**
  * Convert a ts-morph Type to JSON Schema format.
+ *
+ * Union members are sorted with {@link compareUnionMembers}, so the same code
+ * always produces the same schema regardless of the order source files were read.
  *
  * Object properties are typed through their declaration when they have one. Properties
  * synthesized by a mapped type (e.g. the keys of `Record<"a" | "b", string>`) have no
@@ -87,7 +139,8 @@ export function typeToJsonSchema(
 
   if (type.isBoolean() || type.isBooleanLiteral()) {
     if (type.isBooleanLiteral()) {
-      return { type: "boolean", const: type.getLiteralValue() };
+      // `getLiteralValue()` is undefined for `true`/`false`; read the text instead
+      return { type: "boolean", const: type.getText() === "true" };
     }
     return { type: "boolean" };
   }
@@ -120,10 +173,13 @@ export function typeToJsonSchema(
     if (nonUndefinedTypes.length === 1) {
       return typeToJsonSchema(nonUndefinedTypes[0], visited, location);
     }
+    // `getUnionTypes()` lists members in TypeScript's internal type-ID order,
+    // which depends on the order files were read. Sort so the output depends
+    // only on the code.
     return {
-      oneOf: nonUndefinedTypes.map((t) =>
-        typeToJsonSchema(t, visited, location),
-      ),
+      oneOf: nonUndefinedTypes
+        .map((t) => typeToJsonSchema(t, visited, location))
+        .sort(compareUnionMembers),
     };
   }
 
