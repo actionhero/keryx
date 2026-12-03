@@ -236,17 +236,15 @@ It acquires a dedicated connection from the pool, runs `BEGIN`, calls your callb
 
 ### Passing Transactions to Ops Functions
 
-Use the `DbOrTransaction` type so helper functions accept either `api.db.db` (no transaction) or a `Transaction`:
+Give helper functions an optional `tx?: Transaction` parameter and fall back to `api.db.db` inside the function. Don't accept `api.db.db` as an argument: it's always available globally, so callers only ever need to pass a transaction.
 
 ```ts
-import { api, type DbOrTransaction } from "keryx";
+import { api, type Transaction } from "keryx";
 import { eq } from "drizzle-orm";
 import { users } from "../schema";
 
-export async function findUserByEmail(
-  email: string,
-  db: DbOrTransaction = api.db.db,
-) {
+export async function findUserByEmail(email: string, tx?: Transaction) {
+  const db = tx ?? api.db.db;
   const [user] = await db
     .select()
     .from(users)
@@ -259,10 +257,10 @@ export async function findUserByEmail(
 Now callers can use it with or without a transaction:
 
 ```ts
-// Without transaction — uses api.db.db
+// Without a transaction — uses api.db.db
 const user = await findUserByEmail("alice@example.com");
 
-// Inside TransactionMiddleware action
+// Inside a TransactionMiddleware action
 const user = await findUserByEmail(
   "alice@example.com",
   connection.metadata.transaction as Transaction,
@@ -327,24 +325,20 @@ The same method is on `connection.metadata.transaction` inside a `TransactionMid
 - A callback that throws is logged, and the remaining callbacks still run. The commit already happened, so the error isn't re-thrown.
 - Calling `afterCommit()` on a transaction that has already committed or rolled back throws a `TypedError`.
 
-Ops functions that take a `DbOrTransaction` don't know whether they were handed a transaction. Use the standalone `afterCommit(db, fn)` helper: given a transaction, it defers `fn` until commit; given `api.db.db`, the write is already committed, so it awaits `fn` immediately and lets errors propagate.
+An ops function that takes an optional `tx?: Transaction` may or may not be inside a transaction. Use the standalone `afterCommit(tx, fn)` helper so it doesn't have to branch: given a transaction, it defers `fn` until commit; given `undefined`, the write already went through `api.db.db` and committed, so it awaits `fn` immediately and lets errors propagate.
 
 ```ts
-import { afterCommit, api, type DbOrTransaction } from "keryx";
+import { afterCommit, api, type Transaction } from "keryx";
 
-export async function sendMessage(
-  input: NewMessage,
-  db: DbOrTransaction = api.db.db,
-) {
+export async function sendMessage(input: NewMessage, tx?: Transaction) {
+  const db = tx ?? api.db.db;
   const [message] = await db.insert(messages).values(input).returning();
-  await afterCommit(db, () =>
+  await afterCommit(tx, () =>
     api.actions.enqueue("message:deliver", { id: message.id }),
   );
   return message;
 }
 ```
-
-`isTransaction(db)` tells you which one you have, if you need to branch yourself.
 
 ## Schema Introspection
 

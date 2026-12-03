@@ -14,7 +14,24 @@ export type AfterCommitCallback = () => unknown;
  * A Drizzle database instance scoped to a single PostgreSQL connection.
  * Passed to the {@link withTransaction} callback and stored on `connection.metadata.transaction`
  * by `TransactionMiddleware`. Shares the same query-builder interface as `api.db.db`,
- * so ops functions can accept either without changing their query code.
+ * plus {@link Transaction.afterCommit}.
+ *
+ * Ops and helper functions that may run inside a transaction should take an optional
+ * `tx?: Transaction` and fall back to `api.db.db` themselves. Don't make `api.db.db`
+ * the parameter's default or accept it as an argument: it's always available
+ * globally, and its type carries the app's schema, so it isn't assignable to
+ * `Transaction`.
+ *
+ * @example
+ * ```ts
+ * import { api, type Transaction } from "keryx";
+ * import { users } from "../schema/users";
+ *
+ * export async function findUserByEmail(email: string, tx?: Transaction) {
+ *   const db = tx ?? api.db.db;
+ *   return db.select().from(users).where(eq(users.email, email)).limit(1);
+ * }
+ * ```
  */
 export type Transaction = NodePgDatabase<Record<string, never>> & {
   /**
@@ -45,23 +62,6 @@ export type Transaction = NodePgDatabase<Record<string, never>> & {
    */
   afterCommit(fn: AfterCommitCallback): void;
 };
-
-/**
- * Union of the top-level Drizzle database and a transaction-scoped instance.
- * Use this as the `db` parameter type in ops/helper functions so callers can
- * pass either `api.db.db` (no transaction) or a `Transaction` from middleware.
- *
- * @example
- * ```ts
- * import { api, type DbOrTransaction } from "keryx";
- * import { users } from "../schema/users";
- *
- * export async function findUserByEmail(email: string, db: DbOrTransaction = api.db.db) {
- *   return db.select().from(users).where(eq(users.email, email)).limit(1);
- * }
- * ```
- */
-export type DbOrTransaction = NodePgDatabase<Record<string, never>>;
 
 /**
  * Throw a clear error when code that needs Postgres runs while the database is
@@ -135,57 +135,40 @@ export async function withTransaction<T>(
 }
 
 /**
- * Run `fn` after the transaction commits, or right away when `db` is not a
- * transaction. Lets ops functions that take a {@link DbOrTransaction} defer side
- * effects (like enqueueing a task) without knowing which one they were given.
+ * Run `fn` after `tx` commits, or right away when there is no transaction. Lets ops
+ * functions that take an optional `tx?: Transaction` defer side effects (like
+ * enqueueing a task) without branching on whether they were given one.
  *
- * - Given a {@link Transaction}, this is the same as `db.afterCommit(fn)`: `fn` runs
+ * - Given a {@link Transaction}, this is the same as `tx.afterCommit(fn)`: `fn` runs
  *   after `COMMIT`, is discarded on rollback, and a thrown error is logged rather
  *   than re-thrown.
- * - Given `api.db.db` (or any non-transaction instance), the write has already
- *   happened, so `fn` is awaited immediately and its errors propagate to the caller.
+ * - Given `undefined`, the caller wrote through `api.db.db` and the write has already
+ *   committed, so `fn` is awaited immediately and its errors propagate to the caller.
  *
- * @param db - `api.db.db`, any {@link DbOrTransaction}, or a `Transaction` from
- *   `withTransaction` / `TransactionMiddleware`.
+ * @param tx - The caller's transaction, or `undefined` when it isn't in one.
  * @param fn - Sync or async callback. Its return value is ignored.
- * @throws {TypedError} With `ErrorType.CONNECTION_ACTION_RUN` if `db` is a transaction
- *   that has already committed or rolled back.
+ * @throws {TypedError} With `ErrorType.CONNECTION_ACTION_RUN` if `tx` has already
+ *   committed or rolled back.
  *
  * @example
  * ```ts
- * export async function sendMessage(input: NewMessage, db: DbOrTransaction = api.db.db) {
+ * export async function sendMessage(input: NewMessage, tx?: Transaction) {
+ *   const db = tx ?? api.db.db;
  *   const [row] = await db.insert(messages).values(input).returning();
- *   await afterCommit(db, () => api.actions.enqueue("message:deliver", { id: row.id }));
+ *   await afterCommit(tx, () => api.actions.enqueue("message:deliver", { id: row.id }));
  *   return row;
  * }
  * ```
  */
-export async function afterCommit<
-  TSchema extends Record<string, unknown> = Record<string, never>,
->(db: NodePgDatabase<TSchema>, fn: AfterCommitCallback): Promise<void> {
-  if (isTransaction(db)) {
-    db.afterCommit(fn);
+export async function afterCommit(
+  tx: Transaction | undefined,
+  fn: AfterCommitCallback,
+): Promise<void> {
+  if (tx) {
+    tx.afterCommit(fn);
     return;
   }
   await fn();
-}
-
-/**
- * Whether `db` is a transaction-scoped instance (from `withTransaction` or
- * `TransactionMiddleware`) rather than the top-level `api.db.db`.
- *
- * @param db - The instance to check.
- */
-export function isTransaction<
-  TSchema extends Record<string, unknown> = Record<string, never>,
->(
-  db: NodePgDatabase<TSchema>,
-): db is NodePgDatabase<TSchema> & Pick<Transaction, "afterCommit"> {
-  return (
-    "afterCommit" in db &&
-    typeof (db as Partial<Pick<Transaction, "afterCommit">>).afterCommit ===
-      "function"
-  );
 }
 
 /**

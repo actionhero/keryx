@@ -12,7 +12,6 @@ import { api, logger } from "../../api";
 import { TypedError } from "../../classes/TypedError";
 import {
   afterCommit,
-  isTransaction,
   type Transaction,
   withTransaction,
 } from "../../util/transaction";
@@ -154,25 +153,18 @@ describe("withTransaction afterCommit", () => {
 });
 
 describe("afterCommit() helper", () => {
-  test("isTransaction distinguishes api.db.db from a transaction", async () => {
-    expect(isTransaction(api.db.db)).toBe(false);
-    await withTransaction(async (tx) => {
-      expect(isTransaction(tx)).toBe(true);
-    });
-  });
-
-  test("runs immediately when given api.db.db", async () => {
+  test("runs immediately without a transaction", async () => {
     let ran = false;
-    await afterCommit(api.db.db, async () => {
+    await afterCommit(undefined, async () => {
       await Bun.sleep(5);
       ran = true;
     });
     expect(ran).toBe(true);
   });
 
-  test("propagates errors when given api.db.db", async () => {
+  test("propagates errors without a transaction", async () => {
     await expect(
-      afterCommit(api.db.db, () => {
+      afterCommit(undefined, () => {
         throw new Error("direct failure");
       }),
     ).rejects.toThrow("direct failure");

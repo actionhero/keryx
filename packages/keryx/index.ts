@@ -107,15 +107,10 @@ export {
   writeSchemasCache,
 } from "./util/swaggerSchemaGenerator";
 export { toMarkdown } from "./util/toMarkdown";
-export type {
-  AfterCommitCallback,
-  DbOrTransaction,
-  Transaction,
-} from "./util/transaction";
+export type { AfterCommitCallback, Transaction } from "./util/transaction";
 export {
   afterCommit,
   assertDatabaseEnabled,
-  isTransaction,
   withTransaction,
 } from "./util/transaction";
 export { errorStatus } from "./util/webResponse";

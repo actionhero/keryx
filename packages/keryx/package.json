@@ -1,6 +1,6 @@
 {
   "name": "keryx",
-  "version": "0.57.0",
+  "version": "0.58.0",
   "module": "index.ts",
   "type": "module",
   "license": "MIT",
