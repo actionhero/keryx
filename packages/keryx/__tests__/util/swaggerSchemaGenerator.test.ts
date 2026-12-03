@@ -4,6 +4,7 @@ import os from "os";
 import path from "path";
 import { api } from "../../api";
 import {
+  compareUnionMembers,
   computeActionsHash,
   generateSwaggerSchemas,
   type JSONSchema,
@@ -512,5 +513,142 @@ export class NestedRecord {
       properties: { small: value, large: value },
       required: ["small", "large"],
     });
+  });
+});
+
+describe("generateSwaggerSchemas union member order", () => {
+  // TypeScript orders a union's members by internal type ID: roughly when the
+  // checker first met each one, which depends on file-read order. Two apps that
+  // differ only in what an earlier file mentions must produce the same schema.
+  let tmp: string;
+
+  const action = `export class JobStatus {
+  name = "job:status";
+  async run() {
+    return {
+      status: "pending" as "pending" | "ready" | "failed",
+      code: 200 as 404 | 200 | 500,
+      flag: true as boolean | null,
+      result: {} as { ok: true; data: string } | { ok: false; error: string } | null,
+    };
+  }
+}
+`;
+
+  // An action declared ahead of the one under test, so the generator checks its
+  // return type first and its members get lower type IDs. (It shares the file:
+  // the order files are globbed in varies by filesystem.)
+  const primers = [
+    `export class Primer {
+  name = "primer";
+  async run() {
+    return {
+      a: { error: "", ok: false as const },
+      b: "failed" as "failed" | "ready" | "pending",
+      c: 500 as 500 | 404 | 200,
+      d: null,
+    };
+  }
+}
+`,
+    `export class Primer {
+  name = "primer";
+  async run() {
+    return {
+      b: "ready" as "ready" | "pending" | "failed",
+      c: 404 as 404 | 500 | 200,
+      a: { ok: true as const, data: "" },
+    };
+  }
+}
+`,
+  ];
+
+  const generate = async (primer: string, i: number) => {
+    const rootDir = path.join(tmp, `app${i}`);
+    await Bun.write(path.join(rootDir, "actions/job.ts"), primer + action);
+    const { responseSchemas } = await generateSwaggerSchemas({
+      rootDir,
+      packageDir: path.join(tmp, "framework"),
+      plugins: [],
+    });
+    return responseSchemas["job:status"];
+  };
+
+  let schemas: (JSONSchema | undefined)[];
+
+  beforeAll(async () => {
+    tmp = await mkdtemp(path.join(os.tmpdir(), "keryx-swagger-union-"));
+    schemas = [];
+    for (const [i, primer] of primers.entries()) {
+      schemas.push(await generate(primer, i));
+    }
+  }, HOOK_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("the same code produces the same schema whatever order types were first seen", () => {
+    expect(schemas[0]).toBeDefined();
+    expect(JSON.stringify(schemas[1])).toBe(JSON.stringify(schemas[0]));
+  });
+
+  test("string literals are sorted by value", () => {
+    expect(schemas[0]?.properties?.status).toEqual({
+      oneOf: [
+        { type: "string", const: "failed" },
+        { type: "string", const: "pending" },
+        { type: "string", const: "ready" },
+      ],
+    });
+  });
+
+  test("number literals are sorted numerically", () => {
+    expect(schemas[0]?.properties?.code?.oneOf).toEqual([
+      { type: "number", const: 200 },
+      { type: "number", const: 404 },
+      { type: "number", const: 500 },
+    ]);
+  });
+
+  test("boolean literals come before null", () => {
+    expect(schemas[0]?.properties?.flag?.oneOf).toEqual([
+      { type: "boolean", const: false },
+      { type: "boolean", const: true },
+      { type: "null" },
+    ]);
+  });
+
+  test("object members are in a stable order, before null", () => {
+    const members = schemas[0]?.properties?.result?.oneOf ?? [];
+    expect(members.map((m) => m.type)).toEqual(["object", "object", "null"]);
+    expect(members[0]?.properties?.ok).toEqual({
+      type: "boolean",
+      const: false,
+    });
+  });
+});
+
+describe("compareUnionMembers", () => {
+  test("orders by type, then wide type before literals, then by value", () => {
+    const members: JSONSchema[] = [
+      { type: "null" },
+      { type: "string", const: "b" },
+      { type: "number", const: 10 },
+      { type: "string" },
+      { type: "number", const: 9 },
+      { type: "string", const: "a" },
+      { type: "array", items: { type: "string" } },
+    ];
+    expect(members.sort(compareUnionMembers)).toEqual([
+      { type: "string" },
+      { type: "string", const: "a" },
+      { type: "string", const: "b" },
+      { type: "number", const: 9 },
+      { type: "number", const: 10 },
+      { type: "array", items: { type: "string" } },
+      { type: "null" },
+    ]);
   });
 });
