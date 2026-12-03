@@ -158,6 +158,66 @@ describe("withTransaction", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Ops functions taking an optional transaction
+// ---------------------------------------------------------------------------
+
+// The pattern documented on `Transaction`: accept an optional `tx` and fall back
+// to the global `api.db.db`. This file runs through `tsc`, so it also guards
+// against `tx ?? api.db.db` no longer typechecking.
+async function insertUser(email: string, tx?: Transaction) {
+  const db = tx ?? api.db.db;
+  const [user] = await db
+    .insert(users)
+    .values({ name: "Ops User", email, password_hash: "hash" })
+    .returning();
+  return user;
+}
+
+async function findUserByEmail(email: string, tx?: Transaction) {
+  const db = tx ?? api.db.db;
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+  return user;
+}
+
+describe("ops functions with an optional transaction", () => {
+  test("use api.db.db when no transaction is passed", async () => {
+    await api.db.clearDatabase();
+
+    const created = await insertUser("ops-no-tx@example.com");
+    expect(created.email).toBe("ops-no-tx@example.com");
+
+    const found = await findUserByEmail("ops-no-tx@example.com");
+    expect(found?.id).toBe(created.id);
+  });
+
+  test("run inside the transaction when one is passed", async () => {
+    await api.db.clearDatabase();
+
+    try {
+      await withTransaction(async (tx) => {
+        await insertUser("ops-tx@example.com", tx);
+        // Visible inside the transaction...
+        const inside = await findUserByEmail("ops-tx@example.com", tx);
+        expect(inside).toBeDefined();
+        // ...but not outside it before commit.
+        const outside = await findUserByEmail("ops-tx@example.com");
+        expect(outside).toBeUndefined();
+        throw new Error("roll back");
+      });
+    } catch {
+      // expected
+    }
+
+    const afterRollback = await findUserByEmail("ops-tx@example.com");
+    expect(afterRollback).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // TransactionMiddleware
 // ---------------------------------------------------------------------------
 
