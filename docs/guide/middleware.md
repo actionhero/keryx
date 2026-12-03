@@ -149,6 +149,8 @@ export class TransferFunds extends Action {
 }
 ```
 
+To run something only once the transaction commits — enqueueing a task for a row you just wrote, say — register it with `tx.afterCommit(fn)`. It runs after `COMMIT` and is discarded on rollback. See [Running Work After Commit](/guide/advanced-patterns#running-work-after-commit).
+
 For one-off transactions outside the middleware lifecycle, use the `withTransaction()` utility. See the [Advanced Patterns guide](/guide/advanced-patterns) for more details.
 
 ### Passing Data Between Middleware and Actions

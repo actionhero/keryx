@@ -1,12 +1,20 @@
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { drizzle } from "drizzle-orm/node-postgres";
+import type { PoolClient } from "pg";
 import { api, logger } from "../api";
 import { ErrorType, TypedError } from "../classes/TypedError";
 
 /**
+ * A callback registered with {@link Transaction.afterCommit} (or the standalone
+ * {@link afterCommit} helper). It may be sync or async; its return value is ignored.
+ */
+export type AfterCommitCallback = () => unknown;
+
+/**
  * A Drizzle database instance scoped to a single PostgreSQL connection.
- * Returned by {@link withTransaction} and stored on `connection.metadata.transaction`
- * by `TransactionMiddleware`. Shares the same query-builder interface as `api.db.db`.
+ * Passed to the {@link withTransaction} callback and stored on `connection.metadata.transaction`
+ * by `TransactionMiddleware`. Shares the same query-builder interface as `api.db.db`,
+ * plus {@link Transaction.afterCommit}.
  *
  * Ops and helper functions that may run inside a transaction should take an optional
  * `tx?: Transaction` and fall back to `api.db.db` themselves. Don't make `api.db.db`
@@ -25,7 +33,35 @@ import { ErrorType, TypedError } from "../classes/TypedError";
  * }
  * ```
  */
-export type Transaction = NodePgDatabase<Record<string, never>>;
+export type Transaction = NodePgDatabase<Record<string, never>> & {
+  /**
+   * Register a callback to run once this transaction has committed. Use it for
+   * side effects that must not be seen before the data is visible to other
+   * connections, such as enqueueing a task that reads a row written in the
+   * transaction.
+   *
+   * Callbacks run in registration order, one at a time, after `COMMIT` succeeds
+   * and the pool client has been released. They are discarded if the transaction
+   * rolls back. A callback that throws is logged and the remaining callbacks still
+   * run; the error can't undo the commit, so it is not re-thrown.
+   *
+   * With `TransactionMiddleware`, callbacks registered by nested actions (via
+   * `connection.act()`) join the outermost transaction and run only when it commits.
+   *
+   * @param fn - Sync or async callback. Its return value is ignored.
+   * @throws {TypedError} With `ErrorType.CONNECTION_ACTION_RUN` if the transaction
+   *   has already committed or rolled back.
+   *
+   * @example
+   * ```ts
+   * await withTransaction(async (tx) => {
+   *   const [row] = await tx.insert(messages).values(input).returning();
+   *   tx.afterCommit(() => api.actions.enqueue("message:deliver", { id: row.id }));
+   * });
+   * ```
+   */
+  afterCommit(fn: AfterCommitCallback): void;
+};
 
 /**
  * Throw a clear error when code that needs Postgres runs while the database is
@@ -76,16 +112,15 @@ export async function withTransaction<T>(
 ): Promise<T> {
   assertDatabaseEnabled("withTransaction");
   const client = await api.db.pool.connect();
+  let scope: TransactionScope | undefined;
+  let result: T;
   try {
-    await client.query("BEGIN");
-    const tx = drizzle(client) as Transaction;
-    const result = await fn(tx);
-    await client.query("COMMIT");
-    logger.debug("transaction committed");
-    return result;
+    scope = await beginTransaction(client);
+    result = await fn(scope.tx);
+    await scope.commit();
   } catch (e) {
-    await client.query("ROLLBACK");
-    logger.debug("transaction rolled back");
+    if (scope) await scope.rollback();
+    else await client.query("ROLLBACK");
     if (e instanceof TypedError) throw e;
     throw new TypedError({
       message: `${e}`,
@@ -95,4 +130,117 @@ export async function withTransaction<T>(
   } finally {
     client.release();
   }
+  await scope.runAfterCommit();
+  return result;
+}
+
+/**
+ * Run `fn` after `tx` commits, or right away when there is no transaction. Lets ops
+ * functions that take an optional `tx?: Transaction` defer side effects (like
+ * enqueueing a task) without branching on whether they were given one.
+ *
+ * - Given a {@link Transaction}, this is the same as `tx.afterCommit(fn)`: `fn` runs
+ *   after `COMMIT`, is discarded on rollback, and a thrown error is logged rather
+ *   than re-thrown.
+ * - Given `undefined`, the caller wrote through `api.db.db` and the write has already
+ *   committed, so `fn` is awaited immediately and its errors propagate to the caller.
+ *
+ * @param tx - The caller's transaction, or `undefined` when it isn't in one.
+ * @param fn - Sync or async callback. Its return value is ignored.
+ * @throws {TypedError} With `ErrorType.CONNECTION_ACTION_RUN` if `tx` has already
+ *   committed or rolled back.
+ *
+ * @example
+ * ```ts
+ * export async function sendMessage(input: NewMessage, tx?: Transaction) {
+ *   const db = tx ?? api.db.db;
+ *   const [row] = await db.insert(messages).values(input).returning();
+ *   await afterCommit(tx, () => api.actions.enqueue("message:deliver", { id: row.id }));
+ *   return row;
+ * }
+ * ```
+ */
+export async function afterCommit(
+  tx: Transaction | undefined,
+  fn: AfterCommitCallback,
+): Promise<void> {
+  if (tx) {
+    tx.afterCommit(fn);
+    return;
+  }
+  await fn();
+}
+
+/**
+ * @internal Lifecycle handle for a transaction opened by {@link beginTransaction}.
+ * Shared by `withTransaction` and `TransactionMiddleware`.
+ */
+export interface TransactionScope {
+  /** The transaction-scoped Drizzle instance, with `afterCommit()` attached. */
+  tx: Transaction;
+  /** Issue `COMMIT`. After it succeeds, `afterCommit` registrations are refused. */
+  commit(): Promise<void>;
+  /** Issue `ROLLBACK` and discard every registered `afterCommit` callback. */
+  rollback(): Promise<void>;
+  /**
+   * Run the registered callbacks in order if the transaction committed; a no-op
+   * otherwise. Call after releasing the pool client. Errors are logged, not thrown.
+   */
+  runAfterCommit(): Promise<void>;
+}
+
+/**
+ * @internal Issue `BEGIN` on `client` and return a {@link TransactionScope}.
+ * The caller owns `client` and must release it.
+ *
+ * @param client - A dedicated client checked out from `api.db.pool`.
+ */
+export async function beginTransaction(
+  client: PoolClient,
+): Promise<TransactionScope> {
+  await client.query("BEGIN");
+
+  let state: "open" | "committed" | "rolledBack" = "open";
+  let callbacks: AfterCommitCallback[] = [];
+
+  const tx: Transaction = Object.assign(drizzle(client), {
+    afterCommit(fn: AfterCommitCallback) {
+      if (state !== "open") {
+        throw new TypedError({
+          message: `afterCommit() called on a transaction that has already ${state === "committed" ? "committed" : "rolled back"}`,
+          type: ErrorType.CONNECTION_ACTION_RUN,
+        });
+      }
+      callbacks.push(fn);
+    },
+  });
+
+  return {
+    tx,
+    async commit() {
+      await client.query("COMMIT");
+      state = "committed";
+      logger.debug("transaction committed");
+    },
+    async rollback() {
+      state = "rolledBack";
+      callbacks = [];
+      await client.query("ROLLBACK");
+      logger.debug("transaction rolled back");
+    },
+    async runAfterCommit() {
+      if (state !== "committed") return;
+      const pending = callbacks;
+      callbacks = [];
+      for (const fn of pending) {
+        try {
+          await fn();
+        } catch (e) {
+          logger.error(`afterCommit callback failed: ${e}`, {
+            error: e instanceof Error ? e.stack : e,
+          });
+        }
+      }
+    },
+  };
 }
