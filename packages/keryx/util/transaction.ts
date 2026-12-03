@@ -6,27 +6,26 @@ import { ErrorType, TypedError } from "../classes/TypedError";
 /**
  * A Drizzle database instance scoped to a single PostgreSQL connection.
  * Returned by {@link withTransaction} and stored on `connection.metadata.transaction`
- * by `TransactionMiddleware`. Shares the same query-builder interface as `api.db.db`,
- * so ops functions can accept either without changing their query code.
- */
-export type Transaction = NodePgDatabase<Record<string, never>>;
-
-/**
- * Union of the top-level Drizzle database and a transaction-scoped instance.
- * Use this as the `db` parameter type in ops/helper functions so callers can
- * pass either `api.db.db` (no transaction) or a `Transaction` from middleware.
+ * by `TransactionMiddleware`. Shares the same query-builder interface as `api.db.db`.
+ *
+ * Ops and helper functions that may run inside a transaction should take an optional
+ * `tx?: Transaction` and fall back to `api.db.db` themselves. Don't make `api.db.db`
+ * the parameter's default or accept it as an argument: it's always available
+ * globally, and its type carries the app's schema, so it isn't assignable to
+ * `Transaction`.
  *
  * @example
  * ```ts
- * import { api, type DbOrTransaction } from "keryx";
+ * import { api, type Transaction } from "keryx";
  * import { users } from "../schema/users";
  *
- * export async function findUserByEmail(email: string, db: DbOrTransaction = api.db.db) {
+ * export async function findUserByEmail(email: string, tx?: Transaction) {
+ *   const db = tx ?? api.db.db;
  *   return db.select().from(users).where(eq(users.email, email)).limit(1);
  * }
  * ```
  */
-export type DbOrTransaction = NodePgDatabase<Record<string, never>>;
+export type Transaction = NodePgDatabase<Record<string, never>>;
 
 /**
  * Throw a clear error when code that needs Postgres runs while the database is
