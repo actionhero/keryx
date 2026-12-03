@@ -9,6 +9,7 @@ import { existsSync } from "fs";
 import { mkdir } from "fs/promises";
 import path from "path";
 import { Project, type Type, ts } from "ts-morph";
+import { compareUnionMembers } from "../../packages/keryx/util/unionOrder";
 
 const repoRoot = path.resolve(import.meta.dir, "../..");
 const rootDir = path.resolve(repoRoot, "example/backend");
@@ -57,8 +58,9 @@ function typeToJsonSchema(
     return { type: "number" };
   }
   if (type.isBoolean() || type.isBooleanLiteral()) {
+    // `getLiteralValue()` is undefined for `true`/`false`; read the text instead
     if (type.isBooleanLiteral())
-      return { type: "boolean", const: type.getLiteralValue() };
+      return { type: "boolean", const: type.getText() === "true" };
     return { type: "boolean" };
   }
   if (type.isNull()) return { type: "null" };
@@ -73,7 +75,12 @@ function typeToJsonSchema(
   if (type.isUnion() && !type.isBoolean()) {
     const nonUndef = type.getUnionTypes().filter((t) => !t.isUndefined());
     if (nonUndef.length === 1) return typeToJsonSchema(nonUndef[0], visited);
-    return { oneOf: nonUndef.map((t) => typeToJsonSchema(t, visited)) };
+    // Sort so member order doesn't depend on TypeScript's internal type IDs
+    return {
+      oneOf: nonUndef
+        .map((t) => typeToJsonSchema(t, visited))
+        .sort(compareUnionMembers),
+    };
   }
 
   if (type.isObject()) {

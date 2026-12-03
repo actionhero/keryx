@@ -11,6 +11,9 @@ import type {
 } from "ts-morph";
 import type { KeryxPlugin } from "../classes/Plugin";
 import { config } from "../config";
+import { compareUnionMembers } from "./unionOrder";
+
+export { compareUnionMembers };
 
 /** Directory (relative to the app root) holding build-time generated artifacts. */
 export const SCHEMA_CACHE_DIR = ".cache";
@@ -34,6 +37,9 @@ export type JSONSchema = {
 
 /**
  * Convert a ts-morph Type to JSON Schema format.
+ *
+ * Union members are sorted with {@link compareUnionMembers}, so the same code
+ * always produces the same schema regardless of the order source files were read.
  *
  * Object properties are typed through their declaration when they have one. Properties
  * synthesized by a mapped type (e.g. the keys of `Record<"a" | "b", string>`) have no
@@ -87,7 +93,8 @@ export function typeToJsonSchema(
 
   if (type.isBoolean() || type.isBooleanLiteral()) {
     if (type.isBooleanLiteral()) {
-      return { type: "boolean", const: type.getLiteralValue() };
+      // `getLiteralValue()` is undefined for `true`/`false`; read the text instead
+      return { type: "boolean", const: type.getText() === "true" };
     }
     return { type: "boolean" };
   }
@@ -120,10 +127,13 @@ export function typeToJsonSchema(
     if (nonUndefinedTypes.length === 1) {
       return typeToJsonSchema(nonUndefinedTypes[0], visited, location);
     }
+    // `getUnionTypes()` lists members in TypeScript's internal type-ID order,
+    // which depends on the order files were read. Sort so the output depends
+    // only on the code.
     return {
-      oneOf: nonUndefinedTypes.map((t) =>
-        typeToJsonSchema(t, visited, location),
-      ),
+      oneOf: nonUndefinedTypes
+        .map((t) => typeToJsonSchema(t, visited, location))
+        .sort(compareUnionMembers),
     };
   }
 
