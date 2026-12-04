@@ -1,3 +1,4 @@
+import type { Cluster, Redis as RedisClient } from "ioredis";
 import {
   type ErrorPayload,
   type Job,
@@ -89,6 +90,9 @@ declare module "keryx" {
 
 let SERVER_JOB_COUNTER = 1;
 
+/** How long (ms) to wait for a dedicated scheduler or worker Redis client to quit before disconnecting it. */
+const DEDICATED_REDIS_QUIT_TIMEOUT = 5000;
+
 /**
  * Initializer for the node-resque background job system. Manages the queue, scheduler,
  * and worker pool. All actions are automatically registered as resque jobs.
@@ -101,15 +105,56 @@ export class Resque extends Initializer {
   }
 
   /**
-   * Connection options shared by the resque Queue, Scheduler and Workers. They all reuse
-   * `api.redis.redis`. With the in-memory Redis, `pkg: "ioredis-mock"` tells node-resque
-   * to skip its `cjson`-based Lua script (unsupported by ioredis-mock) and fall back to
-   * plain commands when workers pop jobs.
+   * Connection options for the resque Queue, Scheduler and Workers. With the in-memory
+   * Redis, `pkg: "ioredis-mock"` tells node-resque to skip its `cjson`-based Lua script
+   * (unsupported by ioredis-mock) and fall back to plain commands when workers pop jobs.
+   *
+   * @param dedicated - When `true`, use a new client duplicated from `api.redis.redis`
+   *   instead of sharing it. The Scheduler and each Worker need one: the Scheduler's
+   *   `cleanupTimestamp()` relies on `WATCH`, which is per connection and is cleared by any
+   *   `EXEC` on that connection. On a shared client, a worker re-enqueuing a recurring job
+   *   (`MULTI … EXEC`) into the timestamp being cleaned up cancels the `WATCH`, and the
+   *   Scheduler deletes the job it just pushed. node-resque never closes a client it was
+   *   handed, so the caller must close it with {@link closeDedicatedRedis}. With the
+   *   in-memory Redis, which has no `WATCH`, `api.redis.redis` is always shared.
    */
-  connectionOptions = () => ({
-    redis: api.redis.redis,
+  connectionOptions = (dedicated = false) => ({
+    redis:
+      dedicated && !api.redis.inMemory
+        ? api.redis.redis.duplicate()
+        : api.redis.redis,
     ...(api.redis.inMemory ? { pkg: "ioredis-mock" } : {}),
   });
+
+  /**
+   * Close a client created by `connectionOptions(true)` and wait for its socket to close.
+   * Does nothing for the shared `api.redis.redis` or a client that is already closed.
+   * If Redis is unreachable, `QUIT` can sit in the offline queue forever, so after
+   * {@link DEDICATED_REDIS_QUIT_TIMEOUT} ms the client is disconnected instead.
+   */
+  closeDedicatedRedis = async (redis: RedisClient | Cluster | undefined) => {
+    if (!redis || redis === api.redis.redis || redis.status === "end") return;
+    // quit() resolves on Redis's reply, before the socket closes
+    const ended = new Promise((resolve) => redis.once("end", resolve));
+    let timer: Timer | undefined;
+    const timedOut = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(
+        () => resolve("timeout"),
+        DEDICATED_REDIS_QUIT_TIMEOUT,
+      );
+    });
+    try {
+      const quit = redis.quit().then(() => ended);
+      if ((await Promise.race([quit, timedOut])) === "timeout") {
+        redis.disconnect();
+      }
+    } catch (e) {
+      logger.error(`[resque] error closing redis connection: ${e}`);
+      redis.disconnect();
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   /** Create and connect the resque `Queue` instance (used for enqueuing jobs). */
   startQueue = async () => {
@@ -136,7 +181,7 @@ export class Resque extends Initializer {
   startScheduler = async () => {
     if (config.tasks.enabled === true) {
       api.resque.scheduler = new Scheduler({
-        connection: this.connectionOptions(),
+        connection: this.connectionOptions(true),
         timeout: config.tasks.timeout,
         stuckWorkerTimeout: config.tasks.stuckWorkerTimeout,
         retryStuckJobs: config.tasks.retryStuckJobs,
@@ -174,11 +219,14 @@ export class Resque extends Initializer {
     }
   };
 
-  /** Stop the resque `Scheduler` and disconnect. */
+  /** Stop the resque `Scheduler` and close its dedicated Redis connection. */
   stopScheduler = async () => {
-    if (api.resque.scheduler && api.resque.scheduler.connection.connected) {
-      await api.resque.scheduler.end();
+    const scheduler = api.resque.scheduler;
+    if (!scheduler) return;
+    if (scheduler.connection?.connected) {
+      await scheduler.end();
     }
+    await this.closeDedicatedRedis(scheduler.options.connection?.redis);
   };
 
   /** Spin up `config.tasks.taskProcessors` worker instances and connect them to Redis. */
@@ -188,7 +236,7 @@ export class Resque extends Initializer {
     while (id < config.tasks.taskProcessors) {
       const worker = new Worker(
         {
-          connection: this.connectionOptions(),
+          connection: this.connectionOptions(true),
           queues: Array.isArray(config.tasks.queues)
             ? config.tasks.queues
             : await config.tasks.queues(),
@@ -288,7 +336,7 @@ export class Resque extends Initializer {
     }
   };
 
-  /** Gracefully stop all workers: signal them to stop polling, drain in-flight operations, then disconnect. */
+  /** Gracefully stop all workers: signal them to stop polling, drain in-flight operations, then close their Redis connections. */
   stopWorkers = async () => {
     // Signal all workers to stop polling/pinging before closing connections.
     // worker.end() clears timers and closes the Redis connection, but if a
@@ -304,6 +352,7 @@ export class Resque extends Initializer {
       const worker = api.resque.workers.pop();
       if (!worker) break;
       await worker.end();
+      await this.closeDedicatedRedis(worker.options.connection?.redis);
     }
     api.resque.workers = [];
   };
