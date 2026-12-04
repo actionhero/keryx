@@ -89,13 +89,65 @@ export function buildResponse(
   }
 
   if (response instanceof Response) {
-    return response;
+    return mergeKeryxHeaders(response, buildHeaders(connection, requestOrigin));
   }
 
   return new Response(JSON.stringify(response, null, 2) + EOL, {
     status,
     headers: buildHeaders(connection, requestOrigin),
   });
+}
+
+/**
+ * Add Keryx's standard headers (session cookie, CORS, security, rate-limit, correlation
+ * ID) to a raw `Response` returned from an action, so a passthrough response behaves like
+ * a JSON one. Headers the action set itself win: Keryx only fills in what is missing.
+ *
+ * - `Content-Type` is never added — the action's body decides it.
+ * - `Set-Cookie` is appended rather than replaced, so the action's own cookies survive.
+ *   The session cookie is skipped if the action already set a cookie with the session's
+ *   name (`config.session.cookieName`).
+ *
+ * The headers are changed in place, which keeps Bun's handling of bodies such as
+ * `Bun.file()`. If the response's headers are immutable (e.g. a `Response` from
+ * `fetch()` in some runtimes), a copy with the merged headers is returned instead.
+ *
+ * @param response - The `Response` the action returned.
+ * @param keryxHeaders - The headers from {@link buildHeaders} for this connection.
+ * @returns The response carrying the merged headers: the same object, or a copy.
+ */
+export function mergeKeryxHeaders(
+  response: Response,
+  keryxHeaders: Record<string, string>,
+): Response {
+  const apply = (headers: Headers) => {
+    for (const [name, value] of Object.entries(keryxHeaders)) {
+      const lower = name.toLowerCase();
+      if (lower === "content-type") continue;
+      if (lower === "set-cookie") {
+        const sessionCookiePrefix = `${config.session.cookieName}=`;
+        const alreadySet = headers
+          .getSetCookie()
+          .some((cookie) => cookie.trimStart().startsWith(sessionCookiePrefix));
+        if (!alreadySet) headers.append(name, value);
+      } else if (!headers.has(name)) {
+        headers.set(name, value);
+      }
+    }
+  };
+
+  try {
+    apply(response.headers);
+    return response;
+  } catch {
+    const headers = new Headers(response.headers);
+    apply(headers);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
 }
 
 export function buildError(

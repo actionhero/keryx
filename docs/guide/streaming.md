@@ -102,7 +102,7 @@ This wraps any `ReadableStream<Uint8Array>` with the right headers and delivers 
 
 ## What You Get for Free
 
-Unlike raw `Response` passthrough, `StreamingResponse` gives you Keryx's standard headers:
+`StreamingResponse` gives you Keryx's standard headers, as a JSON response or a raw `Response` gets them:
 
 - **CORS** — `Access-Control-Allow-Origin` and friends, based on your config
 - **Security headers** — CSP, HSTS, X-Content-Type-Options

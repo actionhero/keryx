@@ -178,7 +178,7 @@ Swagger documents a `rawBody` endpoint's request body as opaque bytes (`*/*`), a
 
 ## Raw Response Passthrough
 
-Sometimes you need full control over the HTTP response — file downloads, image serving, streaming, redirects. For those cases, return a `Response` object directly from `run()` and the framework passes it through unchanged, skipping JSON serialization entirely.
+Sometimes you need full control over the HTTP response — file downloads, image serving, streaming, redirects. For those cases, return a `Response` object directly from `run()` and the framework sends your status and body as-is, skipping JSON serialization entirely.
 
 ```ts
 export class FileDownload implements Action {
@@ -199,13 +199,32 @@ export class FileDownload implements Action {
 }
 ```
 
-Your action still benefits from Keryx's routing, [middleware](/guide/middleware), session handling, and observability — all of that runs before `run()` is called. But the response itself is yours. Keryx's standard headers (CORS, security headers, session cookie) are **not** added to raw responses — you set your own headers on the `Response` you return.
+Your action still benefits from Keryx's routing, [middleware](/guide/middleware), session handling, and observability — all of that runs before `run()` is called. The status and body are yours. Keryx adds its standard headers (session cookie, CORS, security headers, rate-limit headers, correlation ID), just as it does for a JSON response, but it never replaces a header you set yourself:
+
+- **`Content-Type`** is never added. Your body decides it.
+- **Any other header you set wins.** Set `X-Frame-Options` on your `Response` and Keryx leaves it alone.
+- **`Set-Cookie` is appended.** Your own cookies sit alongside the session cookie. If you set a cookie with the session cookie's name (`config.session.cookieName`), Keryx doesn't add its own.
+
+So an action that signs a user in and then redirects keeps the session:
+
+```ts
+export class OAuthCallback implements Action {
+  name = "oauth:callback";
+  web = { route: "/oauth/callback", method: HTTP_METHOD.GET };
+
+  async run(_params: unknown, connection: Connection) {
+    await connection.updateSession({ userId: 1 });
+    // The 302 carries the session cookie, so the browser lands signed in.
+    return new Response(null, { status: 302, headers: { Location: "/" } });
+  }
+}
+```
 
 This only applies to HTTP. WebSocket, CLI, and background task transports still expect JSON-serializable return values from `run()`.
 
 ## Streaming Responses
 
-For Server-Sent Events (SSE), LLM streaming, or chunked binary transfers, return a `StreamingResponse` from `run()`. Unlike raw `Response` passthrough, streaming responses still get Keryx's standard headers (CORS, security, session cookie).
+For Server-Sent Events (SSE), LLM streaming, or chunked binary transfers, return a `StreamingResponse` from `run()`. Like a raw `Response`, it gets Keryx's standard headers (CORS, security, session cookie).
 
 ```ts
 import { Action, HTTP_METHOD, StreamingResponse } from "keryx";
