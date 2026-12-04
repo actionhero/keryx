@@ -1,6 +1,6 @@
 {
   "name": "@keryxjs/sentry",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "module": "index.ts",
   "type": "module",
   "license": "MIT",
