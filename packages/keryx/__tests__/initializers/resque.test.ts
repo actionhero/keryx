@@ -7,9 +7,11 @@ import {
   expect,
   test,
 } from "bun:test";
+import { Redis as RedisClient } from "ioredis";
 import { z } from "zod";
 import { Action, api, Connection, config, logger } from "../../api";
 import { DEFAULT_QUEUE } from "../../classes/Action";
+import type { Resque } from "../../initializers/resque";
 import { HOOK_TIMEOUT, waitFor } from "./../setup";
 
 beforeAll(async () => {
@@ -423,6 +425,102 @@ describe("with workers and scheduler", () => {
       );
       delete api.resque.jobs.exploding_action;
     }
+  });
+});
+
+describe("dedicated redis connections", () => {
+  afterEach(async () => {
+    await api.resque.stopWorkers();
+    await api.resque.stopScheduler();
+  });
+
+  test("the scheduler and each worker get their own redis connection, closed on stop", async () => {
+    const originalTaskProcessors = config.tasks.taskProcessors;
+    config.tasks.taskProcessors = 2;
+    try {
+      await api.resque.startScheduler();
+      await api.resque.startWorkers();
+
+      const schedulerRedis = api.resque.scheduler.connection.redis;
+      const workerRedis = api.resque.workers.map((w) => w.connection.redis);
+      const all = [api.redis.redis, schedulerRedis, ...workerRedis];
+      expect(new Set(all).size).toBe(all.length);
+      expect(api.resque.queue.connection.redis).toBe(api.redis.redis);
+
+      await api.resque.stopWorkers();
+      await api.resque.stopScheduler();
+
+      for (const redis of [schedulerRedis, ...workerRedis]) {
+        expect(redis.status).toBe("end");
+      }
+      expect(api.redis.redis.status).toBe("ready");
+    } finally {
+      config.tasks.taskProcessors = originalTaskProcessors;
+    }
+  });
+
+  test("closing a dedicated connection to an unreachable redis returns and stops reconnecting", async () => {
+    const resque = api.initializers.find((i) => i.name === "resque") as Resque;
+    const unreachable = new RedisClient("redis://127.0.0.1:1", {
+      retryStrategy: () => 50,
+    });
+    unreachable.on("error", () => {});
+    let reconnects = 0;
+    unreachable.on("reconnecting", () => reconnects++);
+    // a command stuck in the offline queue makes QUIT wait behind it
+    const stuck = unreachable.get("never").catch(() => "rejected");
+
+    const startedAt = Date.now();
+    await resque.closeDedicatedRedis(unreachable);
+    expect(Date.now() - startedAt).toBeLessThan(10_000);
+    expect(await stuck).toBe("rejected");
+
+    // ioredis never emits "end" for a client disconnected between retries, but it stops retrying
+    const reconnectsAtClose = reconnects;
+    await Bun.sleep(300);
+    expect(reconnects).toBe(reconnectsAtClose);
+  }, 15_000);
+
+  test("a job enqueued while the scheduler cleans up its timestamp survives", async () => {
+    // Scheduler.cleanupTimestamp(T) WATCHes delayed:T, finds it empty, then
+    // DELetes it in a MULTI. A JobLock re-enqueue landing in T between those
+    // steps must abort that MULTI. On a shared connection, the enqueue's own
+    // EXEC cleared the WATCH, the DEL went through, and the job was lost.
+    await api.resque.startScheduler();
+    const scheduler = api.resque.scheduler;
+    const redis = scheduler.connection.redis;
+    const timestamp = Math.round(Date.now() / 1000) + 3600; // never due, so polling leaves it alone
+    const args = [{ val: "raced" }];
+
+    const originalLlen = redis.llen;
+    redis.llen = (async (key: string) => {
+      const length = await originalLlen.call(redis, key);
+      // what a worker's JobLock reEnqueue() does, via the app's queue
+      await api.resque.queue.enqueueAt(
+        timestamp * 1000,
+        DEFAULT_QUEUE,
+        "test_action",
+        args,
+      );
+      return length;
+    }) as typeof redis.llen;
+
+    try {
+      // @ts-expect-error -- cleanupTimestamp is private; call it directly to drive the race
+      await scheduler.cleanupTimestamp(timestamp);
+    } finally {
+      // @ts-expect-error -- drop the instance override to restore the prototype's llen
+      delete redis.llen;
+    }
+
+    const { tasks } = await api.resque.queue.delayedAt(timestamp * 1000);
+    expect(tasks.map((t) => t.args)).toEqual([args]);
+    expect(
+      await api.redis.redis.zscore(
+        api.resque.queue.connection.key("delayed_queue_schedule"),
+        String(timestamp),
+      ),
+    ).toBe(String(timestamp));
   });
 });
 

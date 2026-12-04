@@ -167,6 +167,8 @@ Keryx backends can run as multiple instances behind a load balancer. Redis handl
 
 For horizontal scaling, the main consideration is that each instance runs its own Resque workers. Configure `TASK_PROCESSORS` per instance to control how many workers each one runs. Use `["*"]` for queues unless you need dedicated worker instances for specific queues.
 
+Budget Redis connections per instance, not per app. Each server process opens two (commands and PubSub), plus one for the Resque scheduler and one per worker. So an instance with `TASK_PROCESSORS=4` holds seven connections, and ten of them hold seventy. The scheduler and the workers can't share one connection: the scheduler relies on `WATCH`, which belongs to a single connection, and a worker's `EXEC` on that same connection would cancel it.
+
 ## Running Without Postgres or Redis
 
 Not every app needs a database and a Redis cluster. An internal MCP tool server, a webhook relay, a cron-style worker — these can run on Bun alone:
