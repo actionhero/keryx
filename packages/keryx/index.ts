@@ -97,6 +97,11 @@ export type {
   McpFormElicitationResult,
   McpUrlElicitationResult,
 } from "./util/mcpElicitation";
+export {
+  type OpenApiSchemaConversion,
+  type OpenApiSchemaObject,
+  zodToOpenApiSchema,
+} from "./util/openApiSchema";
 export { type PaginatedResult, paginate } from "./util/pagination";
 export { safeCompare } from "./util/safeCompare";
 export type { JSONSchema } from "./util/swaggerSchemaGenerator";

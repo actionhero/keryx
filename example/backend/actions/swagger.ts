@@ -1,5 +1,4 @@
-import { Action, api, config, HTTP_METHOD } from "keryx";
-import { z } from "zod";
+import { Action, api, config, HTTP_METHOD, zodToOpenApiSchema } from "keryx";
 import pkg from "../package.json";
 
 const SWAGGER_VERSION = "3.0.0";
@@ -159,16 +158,18 @@ export class Swagger implements Action {
       const pathParamMatches = action.web.route.match(/:\w+/g) || [];
       const pathParamNames = new Set<string>();
 
-      // Pre-compute Zod JSON Schema for enriching path param types
+      // Convert the Zod inputs once. Recursive inputs produce `$defs`, which are
+      // hoisted into `components.schemas` so their `$ref`s resolve in the document.
+      const requestSchemaName = `${action.name.replace(/:/g, "_")}_Request`;
+      let inputSchema: Record<string, unknown> | undefined;
       let zodProperties: Record<string, Record<string, unknown>> = {};
-      let zodDescriptions: Record<string, string> = {};
+      const zodDescriptions: Record<string, string> = {};
       if (action.inputs && typeof action.inputs.parse === "function") {
-        const jsonSchema = z.toJSONSchema(action.inputs, {
-          io: "input",
-          unrepresentable: "any",
-        }) as Record<string, unknown>;
+        const converted = zodToOpenApiSchema(action.inputs, requestSchemaName);
+        inputSchema = converted.schema;
+        Object.assign(components.schemas, converted.components);
         zodProperties =
-          (jsonSchema.properties as Record<string, Record<string, unknown>>) ??
+          (inputSchema.properties as Record<string, Record<string, unknown>>) ??
           {};
         for (const [name, propSchema] of Object.entries(zodProperties)) {
           if (typeof propSchema.description === "string") {
@@ -195,12 +196,8 @@ export class Swagger implements Action {
         (method === "get" || method === "head") &&
         Object.keys(zodProperties).length > 0
       ) {
-        const fullSchema = z.toJSONSchema(action.inputs!, {
-          io: "input",
-          unrepresentable: "any",
-        }) as Record<string, unknown>;
         const requiredFields = new Set<string>(
-          (fullSchema.required as string[] | undefined) ?? [],
+          (inputSchema?.required as string[] | undefined) ?? [],
         );
         for (const [name, propSchema] of Object.entries(zodProperties)) {
           if (pathParamNames.has(name)) continue; // already a path param
@@ -218,28 +215,13 @@ export class Swagger implements Action {
 
       // Build requestBody if Zod inputs exist and method supports body
       let requestBody: Record<string, unknown> | undefined = undefined;
-      if (
-        action.inputs &&
-        typeof action.inputs.parse === "function" &&
-        method !== "get" &&
-        method !== "head"
-      ) {
-        const zodSchema = action.inputs;
-        const schemaName = `${action.name.replace(/:/g, "_")}_Request`;
-        // Use io: "input" to get the input schema (before transforms)
-        // Use unrepresentable: "any" to handle refinements, async transforms, etc.
-        const jsonSchema = z.toJSONSchema(zodSchema, {
-          io: "input",
-          unrepresentable: "any",
-        }) as Record<string, unknown>;
-        // Remove $schema from component schemas (not needed in OpenAPI)
-        const { $schema, ...schemaWithout$schema } = jsonSchema;
-        components.schemas[schemaName] = schemaWithout$schema;
+      if (inputSchema && method !== "get" && method !== "head") {
+        components.schemas[requestSchemaName] = inputSchema;
         requestBody = {
           required: true,
           content: {
             "application/json": {
-              schema: { $ref: `#/components/schemas/${schemaName}` },
+              schema: { $ref: `#/components/schemas/${requestSchemaName}` },
             },
           },
         };
