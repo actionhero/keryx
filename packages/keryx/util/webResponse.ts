@@ -100,20 +100,30 @@ export function buildResponse(
 
 /**
  * Whether a `Cache-Control` header lets shared caches (CDNs, proxies) store the response:
- * it has a `public` or `s-maxage` directive. Directive names are matched case-insensitively.
+ * it has a `public` or `s-maxage` directive, and no directive that forbids shared caching.
+ * Directive names are matched case-insensitively.
+ *
+ * `no-store` and an unqualified `private` win over `public`/`s-maxage`, since either one
+ * forbids a shared cache from storing the response. A qualified `private="field"` only
+ * marks those fields as private, so it doesn't count.
  *
  * @param cacheControl - The `Cache-Control` header value, or `null`/`undefined` if absent.
- * @returns `true` if the header has `public` or `s-maxage`; `false` otherwise, including
+ * @returns `true` if a shared cache may store the response; `false` otherwise, including
  *   when the header is missing.
  */
 export function isSharedCacheable(
   cacheControl: string | null | undefined,
 ): boolean {
   if (!cacheControl) return false;
-  return cacheControl.split(",").some((directive) => {
-    const name = directive.split("=")[0].trim().toLowerCase();
-    return name === "public" || name === "s-maxage";
-  });
+  let shared = false;
+  for (const directive of cacheControl.split(",")) {
+    const [rawName, value] = directive.split("=", 2);
+    const name = rawName.trim().toLowerCase();
+    if (name === "no-store") return false;
+    if (name === "private" && value === undefined) return false;
+    if (name === "public" || name === "s-maxage") shared = true;
+  }
+  return shared;
 }
 
 /**
@@ -125,7 +135,7 @@ export function isSharedCacheable(
  * - `Set-Cookie` is appended rather than replaced, so the action's own cookies survive.
  *   The session cookie is skipped if the action already set a cookie with the session's
  *   name (`config.session.cookieName`), or if the response is cacheable by shared caches
- *   (its `Cache-Control` has `public` or `s-maxage`; see {@link isSharedCacheable}). A
+ *   (`public` or `s-maxage` without `private` or `no-store`; see {@link isSharedCacheable}). A
  *   CDN won't cache a response that sets a cookie, and one that does would hand a
  *   visitor's session ID to everyone served the cached copy.
  *

@@ -303,6 +303,7 @@ describe("isSharedCacheable", () => {
     "max-age=86400, PUBLIC, immutable",
     "s-maxage=60",
     "max-age=0,s-maxage=600",
+    'public, private="X-User"',
   ])("%p is shared-cacheable", (value) => {
     expect(isSharedCacheable(value)).toBe(true);
   });
@@ -315,6 +316,9 @@ describe("isSharedCacheable", () => {
     "no-store",
     "max-age=60",
     'no-cache="publicity"',
+    "public, private",
+    "s-maxage=60, Private",
+    "public, max-age=60, no-store",
   ])("%p is not shared-cacheable", (value) => {
     expect(isSharedCacheable(value)).toBe(false);
   });
@@ -352,6 +356,8 @@ describe("mergeKeryxHeaders and Cache-Control", () => {
 
   test.each([
     ["private, max-age=60", { "Cache-Control": "private, max-age=60" }],
+    ["public, private", { "Cache-Control": "public, private" }],
+    ["public, no-store", { "Cache-Control": "public, no-store" }],
     ["no Cache-Control", {}],
   ])("adds the session cookie with %s", (_label, headers) => {
     const res = mergeKeryxHeaders(new Response(null, { headers }), {

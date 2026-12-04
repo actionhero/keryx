@@ -222,7 +222,7 @@ export class OAuthCallback implements Action {
 
 ### Publicly Cacheable Responses
 
-If your `Response` has a `Cache-Control` header with `public` or `s-maxage`, Keryx leaves out the session cookie. CORS, security, rate-limit, and correlation ID headers are still added, and so are any cookies you set yourself. A response that shared caches may store shouldn't carry a session cookie, for two reasons:
+If your `Response` has a `Cache-Control` header with `public` or `s-maxage`, Keryx leaves out the session cookie, unless the header also has `private` or `no-store`. CORS, security, rate-limit, and correlation ID headers are still added, and so are any cookies you set yourself. A response that shared caches may store shouldn't carry a session cookie, for two reasons:
 
 - **CDNs won't cache it.** Most CDNs, Cloudflare included, skip caching a response that sets a cookie, so every request reaches your server.
 - **A cache that does store it leaks the session.** It would send one visitor's session ID to everyone who gets the cached copy.
@@ -244,7 +244,7 @@ export class Avatar implements Action {
 }
 ```
 
-A `private` response, or one with no `Cache-Control`, still gets the session cookie. Don't change the session in an action that returns a publicly cacheable response: the browser never receives the cookie, so the change is lost for a visitor who has no session cookie yet.
+A response with `private` or `no-store` (even alongside `public`), or with no `Cache-Control`, still gets the session cookie. Don't change the session in an action that returns a publicly cacheable response: the browser never receives the cookie, so the change is lost for a visitor who has no session cookie yet.
 
 This only applies to HTTP. WebSocket, CLI, and background task transports still expect JSON-serializable return values from `run()`.
 

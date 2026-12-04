@@ -101,7 +101,7 @@ curl -X PUT http://localhost:8080/api/user \
 
 Params are loaded in this order (later sources override earlier ones): path params → URL query params → request body. Routes support `:param` path parameters (`/user/:id`) and RegExp patterns.
 
-If `run()` returns a `Response` object, the framework sends its status and body directly, with no JSON serialization. Keryx's standard headers (session cookie, CORS, security) are added without overriding any header the action set. The session cookie is left out when the response's `Cache-Control` has `public` or `s-maxage`. See [Raw Response Passthrough](/guide/actions#raw-response-passthrough) for details and examples.
+If `run()` returns a `Response` object, the framework sends its status and body directly, with no JSON serialization. Keryx's standard headers (session cookie, CORS, security) are added without overriding any header the action set. The session cookie is left out when the response's `Cache-Control` has `public` or `s-maxage` and neither `private` nor `no-store`. See [Raw Response Passthrough](/guide/actions#raw-response-passthrough) for details and examples.
 
 ### WebSocket
 
