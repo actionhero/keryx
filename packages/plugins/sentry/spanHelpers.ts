@@ -74,6 +74,19 @@ export function markSpanSkipped(span: SentrySpan): void {
 }
 
 /**
+ * True when the span has already ended. An ended span can still sit in an
+ * async store, for example the job root span on the context node-resque uses
+ * for its own bookkeeping after `perform` returns. It must not get children or
+ * propagate: Sentry sends each late child of a finished transaction as its
+ * own transaction.
+ *
+ * @param span - Span read from an async store.
+ */
+export function hasEnded(span: SentrySpan): boolean {
+  return typeof Sentry.spanToJSON(span).timestamp === "number";
+}
+
+/**
  * True when this parent is a per-request / per-message / per-job transport
  * span that should be dropped along with an opted-out action — not a
  * long-lived connection/session span.

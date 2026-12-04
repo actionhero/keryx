@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/bun";
 import { api, CONNECTION_TYPE, config } from "keryx";
 import {
+  hasEnded,
   isActionTraced,
   isDroppableTransportSpan,
   markSpanSkipped,
@@ -345,7 +346,7 @@ export function registerTracingHooks(state: SentryRequestState) {
     // Ended spans (afterJob has already closed the job root) must not
     // propagate into enqueueRecurrent — that would chain cron runs.
     // Unsampled *live* spans still propagate so workers honor head sampling.
-    if (typeof Sentry.spanToJSON(parent).timestamp === "number") return;
+    if (hasEnded(parent)) return;
     const ctx = parent.spanContext();
     if (!ctx.traceId || !ctx.spanId) return;
     const sampled = ctx.traceFlags & 1 ? 1 : 0;

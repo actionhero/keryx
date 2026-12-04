@@ -4,6 +4,7 @@ import { api } from "keryx";
 import {
   buildRedisQueryText,
   finishSpan,
+  hasEnded,
   pgOperation,
   queryTextFromArgs,
   type SentrySpan,
@@ -23,9 +24,9 @@ type SpanStore = AsyncLocalStorage<SentrySpan | undefined>;
  * @param spanALS - Async store holding the active parent span so each Redis
  *   span nests under the current request / action span.
  * @param isSuppressed - When this returns true (an action set `tracing = false`),
- *   the original command runs with no span. Commands with no active parent span
- *   are also skipped so opted-out requests and worker polling do not emit
- *   orphan Redis traces.
+ *   the original command runs with no span. Commands with no active parent span,
+ *   or whose parent has already ended, are also skipped so opted-out requests
+ *   and worker polling do not emit orphan Redis traces.
  */
 export function instrumentRedis(
   spanALS: SpanStore,
@@ -43,7 +44,7 @@ export function instrumentRedis(
       return originalSendCommand(...args);
     }
     const parent = spanALS.getStore();
-    if (!parent) {
+    if (!parent || hasEnded(parent)) {
       return originalSendCommand(...args);
     }
     const [command] = args;
@@ -81,8 +82,9 @@ export function instrumentRedis(
  * @param spanALS - Async store holding the active parent span so each Postgres
  *   span nests under the current request / action span.
  * @param isSuppressed - When this returns true (an action set `tracing = false`),
- *   the original query runs with no span. Queries with no active parent span
- *   are also skipped so opted-out requests do not emit orphan Postgres traces.
+ *   the original query runs with no span. Queries with no active parent span,
+ *   or whose parent has already ended, are also skipped so opted-out requests
+ *   do not emit orphan Postgres traces.
  */
 export function instrumentPostgres(
   spanALS: SpanStore,
@@ -109,7 +111,7 @@ export function instrumentPostgres(
         return originalClientQuery(...args);
       }
       const parent = spanALS.getStore();
-      if (!parent) {
+      if (!parent || hasEnded(parent)) {
         return originalClientQuery(...args);
       }
       const sqlText = queryTextFromArgs(args);

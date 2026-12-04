@@ -11,6 +11,21 @@ import { registerTracingHooks } from "./tracingHooks";
 const namespace = "sentry";
 
 /**
+ * Sentry default integrations this plugin replaces with its own spans, so
+ * they are removed in `Sentry.init`:
+ *
+ * - `BunServer`: would add a second, nameless HTTP transaction beside the
+ *   Keryx one.
+ * - `Redis` / `Postgres`: would duplicate the plugin's `redis.*` / `pg.*`
+ *   spans. Worse, they start a root transaction for every command that runs
+ *   outside a request or job, so a task worker's queue polling (including the
+ *   scheduler's keyspace-wide `SCAN`) becomes a steady stream of sampled
+ *   transactions. The plugin's own wrappers only emit a span when there is a
+ *   parent.
+ */
+const REPLACED_INTEGRATIONS = new Set(["BunServer", "Redis", "Postgres"]);
+
+/**
  * Sentry error monitoring and tracing plugin for Keryx. Provides spans for
  * HTTP / WebSocket / MCP transports, actions, background tasks, Redis
  * commands, and Postgres queries via framework hooks (`api.hooks.*`) — no
@@ -95,7 +110,9 @@ export class SentryPlugin extends Initializer {
       beforeSendMetric: config.sentry.beforeSendMetric,
       transport: config.sentry.transport,
       integrations: (integrations) =>
-        integrations.filter((integration) => integration.name !== "BunServer"),
+        integrations.filter(
+          (integration) => !REPLACED_INTEGRATIONS.has(integration.name),
+        ),
     });
 
     const ns = api.sentry;

@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { AsyncLocalStorage } from "node:async_hooks";
+import * as Sentry from "@sentry/bun";
 import {
   type Action,
   api,
@@ -13,7 +15,8 @@ import {
 } from "keryx";
 import { z } from "zod";
 import { sentryPlugin } from "..";
-import { httpStatusForError } from "../spanHelpers";
+import { instrumentPostgres, instrumentRedis } from "../dbInstrumentation";
+import { httpStatusForError, type SentrySpan } from "../spanHelpers";
 import { instrumentLogger } from "../telemetry";
 import { HOOK_TIMEOUT, serverUrl } from "./setup";
 
@@ -724,6 +727,36 @@ describe("sentry plugin (enabled)", () => {
     }
   });
 
+  test("Sentry's own Redis and Postgres integrations are not installed", () => {
+    const client = Sentry.getClient();
+    expect(client).toBeDefined();
+    expect(client!.getIntegrationByName("Redis")).toBeUndefined();
+    expect(client!.getIntegrationByName("Postgres")).toBeUndefined();
+    expect(client!.getIntegrationByName("BunServer")).toBeUndefined();
+  });
+
+  test("Redis and Postgres work emits only the plugin's spans, never Sentry's auto-instrumented ones", async () => {
+    await api.sentry.flush(2000);
+    await Bun.sleep(50);
+    const prior = new Set(spans);
+    // A traced request (Redis + Postgres under a parent span) ...
+    const res = await fetch(`${serverUrl()}/api/sentry-traced`);
+    expect(res.status).toBe(200);
+    // ... and commands with no parent at all, like a task worker's polling.
+    await api.redis.redis.get("sentry:orphan-check");
+    await api.redis.redis.scan(0, "MATCH", "sentry:orphan-*", "COUNT", 10);
+    await api.sentry.flush(2000);
+    await Bun.sleep(50);
+
+    const fresh = spans.filter((s) => !prior.has(s));
+    const autoInstrumented = fresh.filter((s) =>
+      String(s.data["sentry.origin"] ?? "").startsWith("auto.db."),
+    );
+    expect(autoInstrumented).toEqual([]);
+    expect(fresh.some((s) => s.name.startsWith("redis."))).toBe(true);
+    expect(fresh.some((s) => s.name.startsWith("pg."))).toBe(true);
+  });
+
   test("MCP message spans do not leak across overlapping messages", async () => {
     spans.length = 0;
     const sessionId = "sentry-leak-session";
@@ -1025,6 +1058,53 @@ describe("sentry plugin (enabled)", () => {
     expect(taskSpan).toBeDefined();
     expect(taskSpan!.op).toBe("queue.process");
     expect(events.length).toBeGreaterThan(0);
+  });
+
+  test("Redis and Postgres commands under an already-ended span emit no spans", async () => {
+    // node-resque does its own bookkeeping (stats, worker keys, locks) right
+    // after `perform` returns, on a context that can still hold the job's
+    // root span after it ended. Children of a sent transaction would each be
+    // sent as their own transaction.
+    const redis = api.redis.redis;
+    const pool = api.db?.pool;
+    const originalSendCommand = redis.sendCommand;
+    const originalConnect = pool?.connect;
+    const spanALS = new AsyncLocalStorage<SentrySpan | undefined>();
+    instrumentRedis(spanALS);
+    instrumentPostgres(spanALS);
+    try {
+      const ended = Sentry.startInactiveSpan({
+        name: "ended-root",
+        forceTransaction: true,
+      });
+      ended.end();
+      const live = Sentry.startInactiveSpan({
+        name: "live-root",
+        forceTransaction: true,
+      });
+
+      await api.sentry.flush(2000);
+      await Bun.sleep(50);
+      spans.length = 0;
+      await spanALS.run(ended, async () => {
+        await redis.get("sentry:under-ended");
+        if (pool) await pool.query("SELECT 2 AS under_ended");
+      });
+      await spanALS.run(live, async () => {
+        await redis.get("sentry:under-live");
+      });
+      live.end();
+      await api.sentry.flush(2000);
+      await Bun.sleep(50);
+
+      const queries = spans.map((s) => s.data["db.query.text"]);
+      expect(queries).not.toContain("get sentry:under-ended");
+      expect(queries).not.toContain("SELECT 2 AS under_ended");
+      expect(queries).toContain("get sentry:under-live");
+    } finally {
+      redis.sendCommand = originalSendCommand;
+      if (pool && originalConnect) pool.connect = originalConnect;
+    }
   });
 
   test("recurring re-enqueue does not continue the finished job's trace", async () => {

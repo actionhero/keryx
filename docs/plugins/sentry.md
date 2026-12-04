@@ -183,6 +183,11 @@ The plugin is fully hook-based — it does **not** modify core Keryx code. It re
 
 When logs are enabled, the plugin also wraps the framework `logger.log` so the application's real logs are mirrored to `Sentry.logger` (restored on shutdown). The plugin also wraps `api.redis.redis.sendCommand` and the node-postgres `Pool` on `api.db.pool` after those initializers run (each is skipped when unavailable — the in-process `memory://` Redis has no `sendCommand`, and a disabled database has no pool). Only the checked-out client's `query` is wrapped (never `Pool.query`, which internally delegates to it), so each SQL statement is a single `pg.*` span. Drizzle goes through that pool, so `api.db.db.execute(...)` and query builders show up as `pg.*` spans.
 
-Sentry's built-in `BunServer` integration is filtered out so you don't get a second, nameless HTTP transaction alongside the Keryx one.
+Redis and Postgres spans are only emitted under a live parent span (a request, message, action, or job). Commands with no parent, like a task worker's queue polling, or commands that run after their parent ended, like node-resque's bookkeeping once a job finishes, are not traced.
+
+Three of Sentry's built-in integrations are filtered out because the plugin replaces them:
+
+- `BunServer`, which would add a second, nameless HTTP transaction alongside the Keryx one
+- `Redis` and `Postgres`, which would duplicate the `redis.*` and `pg.*` spans and turn every untraced command into its own transaction. On a task worker, that's a steady stream of transactions from queue polling alone
 
 The package also exports the underlying `SentryPlugin` initializer class alongside the `sentryPlugin` manifest. Registering the manifest is the supported path; reach for the class only when you need to subclass it or control its position in the initializer graph yourself.
