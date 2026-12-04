@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { scaffoldProject } from "../util/scaffold";
+import {
+  generateBuiltinActionContents,
+  scaffoldProject,
+} from "../util/scaffold";
 
 let tmpDir: string;
 
@@ -333,5 +336,23 @@ describe("scaffolded mcp config", () => {
     );
     expect(session).toContain("isLoginAction: true");
     expect(session).not.toContain("tool: true");
+  });
+});
+
+describe("generateBuiltinActionContents", () => {
+  test("rewrites every framework-relative import to the keryx package", async () => {
+    const contents = await generateBuiltinActionContents();
+    for (const [file, content] of contents) {
+      // `../package.json` is the app's own package.json, so it stays relative
+      const relativeImports = [
+        ...content.matchAll(/from ["'](\.{1,2}\/[^"']+)["']/g),
+      ]
+        .map((m) => m[1])
+        .filter((spec) => spec !== "../package.json");
+      expect({ file, relativeImports }).toEqual({ file, relativeImports: [] });
+    }
+    expect(contents.get("actions/swagger.ts")).toContain(
+      'import { zodToOpenApiSchema } from "keryx";',
+    );
   });
 });

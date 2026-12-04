@@ -300,6 +300,26 @@ The web server pre-generates OpenAPI schemas so the first request doesn't pay fo
 | `loadCachedSchemas()`      | Read schemas back, returning `undefined` on a hash mismatch      |
 | `JSONSchema`               | Type of a generated schema object                                |
 
+## OpenAPI Input Schemas
+
+`zodToOpenApiSchema(schema, componentName)` converts a Zod schema to JSON Schema you can put in an OpenAPI document. The built-in `swagger` action uses it for every action's `inputs`.
+
+A recursive schema (`z.lazy()`, or a getter that refers to itself) makes `z.toJSONSchema()` emit a `$defs` block and refs like `#/$defs/__schema0`. Those refs break once the schema sits under `components.schemas`. `zodToOpenApiSchema()` moves each definition to its own component, named `<componentName>__<defName>`, and rewrites every ref to point there. A schema that refers to itself (`#`) points at `componentName`.
+
+```ts
+import { zodToOpenApiSchema } from "keryx";
+
+const { schema, components } = zodToOpenApiSchema(
+  action.inputs,
+  "admin_table_list_Request",
+);
+Object.assign(document.components.schemas, components, {
+  admin_table_list_Request: schema,
+});
+```
+
+`components` is empty unless the schema is recursive or reuses a schema registered with `.meta({ id })`.
+
 ## Constants & Enums
 
 | Export                 | Type                          | Value / Purpose                                                        |
