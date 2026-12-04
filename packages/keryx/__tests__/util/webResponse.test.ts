@@ -12,6 +12,7 @@ import {
   EOL,
   errorStatus,
   getSecurityHeaders,
+  isSharedCacheable,
   mergeKeryxHeaders,
 } from "../../util/webResponse";
 import { HOOK_TIMEOUT } from "../setup";
@@ -291,6 +292,73 @@ describe("mergeKeryxHeaders", () => {
     );
     expect(res.headers.getSetCookie()).toEqual([
       `${config.session.cookieName}=custom`,
+    ]);
+  });
+});
+
+describe("isSharedCacheable", () => {
+  test.each([
+    "public",
+    "public, max-age=60",
+    "max-age=86400, PUBLIC, immutable",
+    "s-maxage=60",
+    "max-age=0,s-maxage=600",
+  ])("%p is shared-cacheable", (value) => {
+    expect(isSharedCacheable(value)).toBe(true);
+  });
+
+  test.each([
+    null,
+    undefined,
+    "",
+    "private, max-age=60",
+    "no-store",
+    "max-age=60",
+    'no-cache="publicity"',
+  ])("%p is not shared-cacheable", (value) => {
+    expect(isSharedCacheable(value)).toBe(false);
+  });
+});
+
+describe("mergeKeryxHeaders and Cache-Control", () => {
+  const keryxHeaders = () => ({
+    "Set-Cookie": `${config.session.cookieName}=keryx`,
+    "X-Content-Type-Options": "nosniff",
+    "Access-Control-Allow-Origin": "*",
+  });
+
+  test.each(["public, max-age=60", "s-maxage=60"])(
+    "skips the session cookie but adds other headers for %p",
+    (cacheControl) => {
+      const res = mergeKeryxHeaders(
+        new Response(null, { headers: { "Cache-Control": cacheControl } }),
+        keryxHeaders(),
+      );
+      expect(res.headers.getSetCookie()).toEqual([]);
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    },
+  );
+
+  test("keeps the action's own cookies on a public response", () => {
+    const res = mergeKeryxHeaders(
+      new Response(null, {
+        headers: { "Cache-Control": "public", "Set-Cookie": "theme=dark" },
+      }),
+      keryxHeaders(),
+    );
+    expect(res.headers.getSetCookie()).toEqual(["theme=dark"]);
+  });
+
+  test.each([
+    ["private, max-age=60", { "Cache-Control": "private, max-age=60" }],
+    ["no Cache-Control", {}],
+  ])("adds the session cookie with %s", (_label, headers) => {
+    const res = mergeKeryxHeaders(new Response(null, { headers }), {
+      ...keryxHeaders(),
+    });
+    expect(res.headers.getSetCookie()).toEqual([
+      `${config.session.cookieName}=keryx`,
     ]);
   });
 });
