@@ -99,6 +99,24 @@ export function buildResponse(
 }
 
 /**
+ * Whether a `Cache-Control` header lets shared caches (CDNs, proxies) store the response:
+ * it has a `public` or `s-maxage` directive. Directive names are matched case-insensitively.
+ *
+ * @param cacheControl - The `Cache-Control` header value, or `null`/`undefined` if absent.
+ * @returns `true` if the header has `public` or `s-maxage`; `false` otherwise, including
+ *   when the header is missing.
+ */
+export function isSharedCacheable(
+  cacheControl: string | null | undefined,
+): boolean {
+  if (!cacheControl) return false;
+  return cacheControl.split(",").some((directive) => {
+    const name = directive.split("=")[0].trim().toLowerCase();
+    return name === "public" || name === "s-maxage";
+  });
+}
+
+/**
  * Add Keryx's standard headers (session cookie, CORS, security, rate-limit, correlation
  * ID) to a raw `Response` returned from an action, so a passthrough response behaves like
  * a JSON one. Headers the action set itself win: Keryx only fills in what is missing.
@@ -106,7 +124,10 @@ export function buildResponse(
  * - `Content-Type` is never added — the action's body decides it.
  * - `Set-Cookie` is appended rather than replaced, so the action's own cookies survive.
  *   The session cookie is skipped if the action already set a cookie with the session's
- *   name (`config.session.cookieName`).
+ *   name (`config.session.cookieName`), or if the response is cacheable by shared caches
+ *   (its `Cache-Control` has `public` or `s-maxage`; see {@link isSharedCacheable}). A
+ *   CDN won't cache a response that sets a cookie, and one that does would hand a
+ *   visitor's session ID to everyone served the cached copy.
  *
  * The headers are changed in place, which keeps Bun's handling of bodies such as
  * `Bun.file()`. If the response's headers are immutable (e.g. a `Response` from
@@ -125,6 +146,7 @@ export function mergeKeryxHeaders(
       const lower = name.toLowerCase();
       if (lower === "content-type") continue;
       if (lower === "set-cookie") {
+        if (isSharedCacheable(headers.get("Cache-Control"))) continue;
         const sessionCookiePrefix = `${config.session.cookieName}=`;
         const alreadySet = headers
           .getSetCookie()

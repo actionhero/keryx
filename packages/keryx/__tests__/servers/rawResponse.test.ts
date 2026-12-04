@@ -61,11 +61,41 @@ beforeAll(() => {
     run: async () => new Response(Bun.file(import.meta.path)),
   } as Action;
 
+  const publicImage: Action = {
+    name: "test:raw:public-image",
+    description: "returns a response cacheable by shared caches",
+    inputs: z.object({}),
+    web: { route: "/test/raw/public-image", method: HTTP_METHOD.GET },
+    run: async () =>
+      new Response("png", {
+        headers: {
+          "Content-Type": "image/png",
+          "Cache-Control": "public, max-age=86400, immutable",
+        },
+      }),
+  } as Action;
+
+  const privateImage: Action = {
+    name: "test:raw:private-image",
+    description: "returns a response only the browser may cache",
+    inputs: z.object({}),
+    web: { route: "/test/raw/private-image", method: HTTP_METHOD.GET },
+    run: async () =>
+      new Response("png", {
+        headers: {
+          "Content-Type": "image/png",
+          "Cache-Control": "private, max-age=60",
+        },
+      }),
+  } as Action;
+
   api.actions.actions.push(
     signInRedirect,
     ownHeaders,
     ownSessionCookie,
     fileDownload,
+    publicImage,
+    privateImage,
   );
 });
 
@@ -152,5 +182,22 @@ describe("raw Response passthrough headers", () => {
     expect(res.headers.get("Content-Type")).toContain("javascript");
     expect(sessionCookies(res).length).toBe(1);
     expect(await res.text()).toBe(await Bun.file(import.meta.path).text());
+  });
+
+  test("a publicly cacheable response gets no session cookie (#597)", async () => {
+    const res = await fetch(getUrl() + "/api/test/raw/public-image");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe(
+      "public, max-age=86400, immutable",
+    );
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(res.headers.get("X-SERVER-NAME")).toBe(config.process.name);
+    expect(await res.text()).toBe("png");
+  });
+
+  test("a privately cacheable response still gets the session cookie", async () => {
+    const res = await fetch(getUrl() + "/api/test/raw/private-image");
+    expect(sessionCookies(res).length).toBe(1);
   });
 });
