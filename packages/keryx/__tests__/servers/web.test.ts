@@ -645,12 +645,13 @@ describe("raw Response passthrough", () => {
     expect(await res.text()).toBe("raw binary data");
   });
 
-  test("does not include Keryx standard headers", async () => {
+  test("includes Keryx standard headers without overriding Content-Type", async () => {
     const res = await fetch(getUrl() + "/api/test/raw-response");
-    expect(res.headers.get("Set-Cookie")).toBeNull();
-    expect(res.headers.get("X-SERVER-NAME")).toBeNull();
-    expect(res.headers.get("X-Content-Type-Options")).toBeNull();
-    expect(res.headers.get("Content-Security-Policy")).toBeNull();
+    expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
+    expect(res.headers.get("Set-Cookie")).toContain(config.session.cookieName);
+    expect(res.headers.get("X-SERVER-NAME")).toBe(config.process.name);
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(res.headers.get("Content-Security-Policy")).not.toBeNull();
   });
 
   test("preserves custom status codes", async () => {

@@ -12,6 +12,7 @@ import {
   EOL,
   errorStatus,
   getSecurityHeaders,
+  mergeKeryxHeaders,
 } from "../../util/webResponse";
 import { HOOK_TIMEOUT } from "../setup";
 
@@ -199,12 +200,30 @@ describe("buildResponse", () => {
     }
   });
 
-  test("passes a bare Response through unchanged", () => {
+  test("adds Keryx headers to a bare Response, keeping the action's own", async () => {
     const conn = new Connection(CONNECTION_TYPE.WEB, "1.2.3.4");
     try {
-      const passthrough = new Response("raw", { status: 418 });
+      const passthrough = new Response("raw", {
+        status: 418,
+        headers: {
+          "Content-Type": "text/plain",
+          "X-Frame-Options": "SAMEORIGIN",
+          "Set-Cookie": "theme=dark",
+        },
+      });
       const res = buildResponse(conn, passthrough);
-      expect(res).toBe(passthrough);
+      expect(res.status).toBe(418);
+      expect(res.headers.get("Content-Type")).toBe("text/plain");
+      expect(res.headers.get("X-Frame-Options")).toBe("SAMEORIGIN");
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      const cookies = res.headers.getSetCookie();
+      expect(cookies).toContain("theme=dark");
+      expect(
+        cookies.some((c) =>
+          c.startsWith(`${config.session.cookieName}=${conn.id}`),
+        ),
+      ).toBe(true);
+      expect(await res.text()).toBe("raw");
     } finally {
       conn.destroy();
     }
@@ -233,6 +252,46 @@ describe("buildResponse", () => {
     } finally {
       conn.destroy();
     }
+  });
+});
+
+describe("mergeKeryxHeaders", () => {
+  test("copies the response when its headers are immutable", async () => {
+    const original = new Response("body", { status: 302 });
+    const frozen = new Headers(original.headers);
+    // Simulate a runtime that guards response headers (e.g. fetch() results).
+    Object.defineProperty(original, "headers", {
+      get: () =>
+        new Proxy(frozen, {
+          get(target, prop) {
+            if (prop === "set" || prop === "append") {
+              return () => {
+                throw new TypeError("immutable");
+              };
+            }
+            const value = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }),
+    });
+
+    const res = mergeKeryxHeaders(original, { "X-Test": "1" });
+    expect(res).not.toBe(original);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("X-Test")).toBe("1");
+    expect(await res.text()).toBe("body");
+  });
+
+  test("skips the session cookie when the action already set one", () => {
+    const res = mergeKeryxHeaders(
+      new Response(null, {
+        headers: { "Set-Cookie": `${config.session.cookieName}=custom` },
+      }),
+      { "Set-Cookie": `${config.session.cookieName}=keryx` },
+    );
+    expect(res.headers.getSetCookie()).toEqual([
+      `${config.session.cookieName}=custom`,
+    ]);
   });
 });
 
