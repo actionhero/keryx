@@ -62,6 +62,10 @@ The plugin adds its own `config.sentry.*` namespace. All keys except the `before
 
 `beforeSend`, `beforeSendSpan`, `beforeSendLog`, `beforeSendMetric`, and `transport` are config-only (not env vars). Use them to filter PII, drop noisy logs/metrics, or to swap the transport in tests.
 
+## Compressed envelopes
+
+The plugin sends every envelope gzipped (`Content-Encoding: gzip`). `@sentry/bun`'s own fetch transport sends them uncompressed, and transactions are mostly repetitive span JSON, so gzip makes them about ten times smaller. That matters on hosts that bill outbound bandwidth, such as Render: a background job with a few hundred Postgres spans is about 450 KB raw and about 35 KB gzipped. Setting `config.sentry.transport` replaces this transport.
+
 ## Opting Out of Tracing
 
 Set `tracing = false` on an action to keep it out of Sentry traces. See [Opting Out of Tracing](/guide/actions#opting-out-of-tracing) on the actions guide for the full behavior — no action span, no Redis / Postgres spans during that action, and for HTTP and background tasks the whole transaction is dropped. Error capture and the per-action count metric still run.

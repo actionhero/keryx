@@ -102,7 +102,10 @@ declare module "keryx" {
       beforeSendLog?: SentryInitOptions["beforeSendLog"];
       /** Forwarded to `Sentry.init`. Useful for asserting metrics in tests. */
       beforeSendMetric?: SentryInitOptions["beforeSendMetric"];
-      /** Forwarded to `Sentry.init`. */
+      /**
+       * Forwarded to `Sentry.init`. Defaults to a fetch transport that gzips
+       * every envelope (`@sentry/bun`'s own sends them uncompressed).
+       */
       transport?: SentryInitOptions["transport"];
     };
   }
