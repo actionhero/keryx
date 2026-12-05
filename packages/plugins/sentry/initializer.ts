@@ -7,6 +7,7 @@ import { TRACING_SKIP_ATTR } from "./spanHelpers";
 import { SentryRequestState } from "./state";
 import { instrumentLogger } from "./telemetry";
 import { registerTracingHooks } from "./tracingHooks";
+import { makeGzipFetchTransport } from "./transport";
 
 const namespace = "sentry";
 
@@ -108,7 +109,7 @@ export class SentryPlugin extends Initializer {
       ignoreSpans: [{ attributes: { [TRACING_SKIP_ATTR]: true } }],
       beforeSendLog: config.sentry.beforeSendLog,
       beforeSendMetric: config.sentry.beforeSendMetric,
-      transport: config.sentry.transport,
+      transport: config.sentry.transport ?? makeGzipFetchTransport,
       integrations: (integrations) =>
         integrations.filter(
           (integration) => !REPLACED_INTEGRATIONS.has(integration.name),
