@@ -58,6 +58,44 @@ docker compose up
 
 You probably won't use this exact setup in production, but it shows how the pieces fit together and gives you a working reference for your own deployment config. The backend `Dockerfile` runs `bun keryx.ts build` before its `CMD` — keep that line in whatever image you build.
 
+## Deploying to Floo
+
+[Floo](https://getfloo.com) runs web apps in production with managed Postgres, sign-in, scheduled jobs, file storage, secrets/env, and logs, all managed through its MCP server and API. That makes it a good fit for a Keryx backend you want an agent to deploy and operate: the agent creates the app and database, sets the environment variables below as secrets, and deploys the same Docker image described above (keep the `bun keryx.ts build` line in the backend `Dockerfile`, for the reasons in [Build Step](#build-step)).
+
+Connect your agent to Floo's remote MCP server first:
+
+```json
+{
+  "mcpServers": {
+    "floo": {
+      "url": "https://api.getfloo.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${FLOO_KEY}"
+      }
+    }
+  }
+}
+```
+
+`FLOO_KEY` is your Floo API key; OAuth sign-in is also supported. See the [Floo MCP guide](https://getfloo.com/docs/guides/mcp) for setup in specific clients.
+
+Then deploy the backend (for example `example/backend`) as a Floo app with a managed Postgres database, and set the same environment variables the `render.yaml` blueprint sets for its backend service:
+
+```bash
+NODE_ENV=production
+WEB_SERVER_HOST=0.0.0.0
+WEB_SERVER_PORT=8080
+WEB_SERVER_ALLOWED_ORIGINS=https://yourapp.com
+DATABASE_URL=<connection string from your Floo managed Postgres>
+DATABASE_AUTO_MIGRATE=true
+APPLICATION_URL=https://api.example.com
+SESSION_COOKIE_SECURE=true
+```
+
+Migrations apply on start as usual (see [Database Migrations](#database-migrations)), and the frontend, if you use the demo one, deploys as a second Floo app with `VITE_API_URL` pointing at the backend's URL.
+
+Floo does not provide Redis, so pick one of the two modes from [Running Without Postgres or Redis](#running-without-postgres-or-redis) and [Scaling](#scaling): run a single backend instance with `REDIS_URL="memory://"`, accepting that sessions, queued jobs, and PubSub state reset on restart, or point `REDIS_URL` at an external Redis you run elsewhere if you need durable queues or more than one instance.
+
 ## Environment Variables
 
 Set production config through environment variables. The config system (see [Configuration](/guide/config)) handles the rest:
