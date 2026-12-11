@@ -1,4 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import { z } from "zod";
 import { api } from "../../api";
 import type { Action } from "../../classes/Action";
@@ -556,5 +563,113 @@ describe("per-connection ordering of channel operations", () => {
     expect(acks[1].response).toEqual({ slow: true });
 
     socket.close();
+  });
+});
+
+// Bun exits the process when a WebSocket handler's promise rejects, so none of these
+// cases may reach it. If one did, this test file would crash instead of failing.
+describe("handler errors never crash the server", () => {
+  let throwOnConnect = false;
+  let throwOnMessage = false;
+  let throwOnDisconnect = false;
+
+  beforeAll(() => {
+    api.hooks.ws.onConnect(() => {
+      if (throwOnConnect) throw new Error("onConnect hook failed");
+    });
+    api.hooks.ws.onMessage(() => {
+      if (throwOnMessage) throw new Error("onMessage hook failed");
+    });
+    api.hooks.ws.onDisconnect(() => {
+      if (throwOnDisconnect) throw new Error("onDisconnect hook failed");
+    });
+  });
+
+  afterEach(() => {
+    throwOnConnect = false;
+    throwOnMessage = false;
+    throwOnDisconnect = false;
+  });
+
+  const statusStillWorks = async () => {
+    const { socket, messages } = await buildWebSocket();
+    socket.send(
+      JSON.stringify({
+        messageType: "action",
+        action: "status",
+        messageId: 99,
+      }),
+    );
+    await waitFor(() => messages.length > 0);
+    const message = JSON.parse(messages[0].data);
+    expect(message.messageId).toBe(99);
+    expect(message.response.name).toBe("test-server");
+    socket.close();
+  };
+
+  test("non-object JSON frames get an error frame", async () => {
+    const { socket, messages } = await buildWebSocket();
+    const frames = ["null", "123", '"text"', "[1,2]", "true"];
+    for (const frame of frames) socket.send(frame);
+
+    await waitFor(() => messages.length >= frames.length);
+    for (const raw of messages) {
+      const message = JSON.parse(raw.data);
+      expect(message.error.message).toContain(
+        "messageType either missing or unknown",
+      );
+    }
+    socket.close();
+    await statusStillWorks();
+  });
+
+  test("a throwing onMessage hook becomes an error frame with the messageId", async () => {
+    throwOnMessage = true;
+    const { socket, messages } = await buildWebSocket();
+    socket.send(
+      JSON.stringify({ messageType: "action", action: "status", messageId: 7 }),
+    );
+
+    await waitFor(() => messages.length > 0);
+    const message = JSON.parse(messages[0].data);
+    expect(message.messageId).toBe(7);
+    expect(message.error.message).toContain("onMessage hook failed");
+    expect(message.response).toBeUndefined();
+    socket.close();
+
+    throwOnMessage = false;
+    await statusStillWorks();
+  });
+
+  test("a throwing onConnect hook closes only that socket", async () => {
+    throwOnConnect = true;
+    const { socket } = await buildWebSocket();
+    const closed = new Promise<CloseEvent>((resolve) =>
+      socket.addEventListener("close", resolve),
+    );
+    const event = await closed;
+    expect(event.code).toBe(1011);
+
+    throwOnConnect = false;
+    await statusStillWorks();
+  });
+
+  test("a throwing onDisconnect hook still cleans up the connection", async () => {
+    throwOnDisconnect = true;
+    const before = new Set(api.connections.connections.keys());
+    const { socket } = await buildWebSocket();
+    let connectionId: string | undefined;
+    await waitFor(() => {
+      connectionId = [...api.connections.connections.keys()].find(
+        (id) => !before.has(id),
+      );
+      return connectionId !== undefined;
+    });
+
+    socket.close();
+    await waitFor(() => !api.connections.connections.has(connectionId!));
+
+    throwOnDisconnect = false;
+    await statusStillWorks();
   });
 });
