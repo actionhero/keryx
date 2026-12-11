@@ -253,6 +253,8 @@ api.hooks.ws.onMessage((connection, _message) => {
 });
 ```
 
+A WebSocket hook that throws only affects its own connection; the server keeps running. If an `onMessage` hook throws, that message isn't processed and the client gets an error frame with the message's `messageId`. If an `onConnect` hook throws, the socket is closed with code `1011`. If an `onDisconnect` hook throws, the error is logged and the remaining hooks and cleanup still run. `onMessage` receives the raw frame, which can be anything a client sends, so parse it defensively.
+
 **MCP session hooks** — `api.hooks.mcp.onConnect` fires when an MCP session finishes initializing; `onMessage` fires before each inbound MCP request is dispatched to the transport (`sessionId` is `undefined` on the very first POST that creates a new session); `onDisconnect` fires when the transport closes. Unlike WebSocket, MCP has no persistent `Connection` per session — a fresh transient one is created per tool call — so hooks receive the stable `sessionId` string instead:
 
 ```ts

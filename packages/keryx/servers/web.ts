@@ -426,7 +426,14 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
     return this.handleWebAction(req, parsedUrl, ip, id);
   }
 
-  /** Called when a new WebSocket connection opens. Creates a `Connection` and wires up broadcast delivery. */
+  /**
+   * Called when a new WebSocket connection opens. Creates a `Connection` and wires up broadcast delivery.
+   *
+   * Never rejects: Bun exits the process when a WebSocket handler's promise rejects. If an
+   * `onConnect` hook throws, the error is logged and this socket is closed with code 1011.
+   *
+   * @param ws - The Bun WebSocket that was just accepted. Its `data` carries the client IP and ids.
+   */
   async handleWebSocketConnectionOpen(ws: ServerWebSocket) {
     //@ts-expect-error (ws.data is not defined in the bun types)
     const { ip, id, wsConnectionId } = ws.data;
@@ -440,8 +447,14 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
     connection.onBroadcastMessageReceived = function (payload: PubSubMessage) {
       ws.send(JSON.stringify({ message: payload }));
     };
-    for (const hook of api.hooks.ws.onConnectHooks) {
-      await hook(connection);
+    try {
+      for (const hook of api.hooks.ws.onConnectHooks) {
+        await hook(connection);
+      }
+    } catch (e) {
+      logger.error(`Error in WebSocket onConnect hook: ${e}`);
+      closeWebSocket(ws, 1011, "Internal error");
+      return;
     }
     logger.info(
       `New websocket connection from ${connection.identifier} (${connection.id})`,
@@ -460,8 +473,11 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
    * @param ws - The Bun WebSocket the frame arrived on. Its `data` identifies the {@link Connection}.
    * @param message - The raw frame. Expected to be a JSON object with a `messageType` of
    *   `"action"`, `"subscribe"`, or `"unsubscribe"`; anything else gets an error frame back.
-   * @throws {TypedError} When no connection is registered for the socket, or rethrown from an
-   *   `onMessage` hook.
+   *
+   * Never rejects: Bun exits the process when a WebSocket handler's promise rejects, so one
+   * malformed frame or failing hook must not reach it. Errors, including a throwing `onMessage`
+   * hook, are sent back to the client as an error frame. A frame for a socket with no registered
+   * connection (for example one that arrives during shutdown) closes that socket.
    */
   async handleWebSocketConnectionMessage(
     ws: ServerWebSocket,
@@ -476,10 +492,9 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
     );
 
     if (!connection) {
-      throw new TypedError({
-        message: "No connection found",
-        type: ErrorType.SERVER_INITIALIZATION,
-      });
+      logger.warn("WebSocket message received for an unknown connection");
+      closeWebSocket(ws, 1011, "No connection found");
+      return;
     }
 
     // Per-connection message rate limiting
@@ -535,7 +550,12 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
         handled.catch(() => {}),
       );
     }
-    await handled;
+    try {
+      await handled;
+    } catch (e) {
+      // processWebSocketMessage reports its own errors; this only catches a failure to send that report
+      logger.error(`Error handling WebSocket message: ${e}`);
+    }
   }
 
   /**
@@ -552,19 +572,24 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
   ) {
     if (previous) await previous;
 
-    for (const hook of api.hooks.ws.onMessageHooks) {
-      await hook(connection, message);
-    }
-
-    let messageId: unknown;
+    // Read the id before anything can throw, so every error frame can be matched to its request.
+    // `parsedMessage` can be any JSON value (`null`, a number, an array...), not just an object.
+    const messageId: unknown =
+      parsedMessage !== null && typeof parsedMessage === "object"
+        ? parsedMessage["messageId"]
+        : undefined;
     try {
+      for (const hook of api.hooks.ws.onMessageHooks) {
+        await hook(connection, message);
+      }
+
       if (parseError) throw parseError;
-      messageId = parsedMessage["messageId"];
-      if (parsedMessage["messageType"] === "action") {
+      const messageType = parsedMessage?.["messageType"];
+      if (messageType === "action") {
         await handleWebsocketAction(connection, ws, parsedMessage);
-      } else if (parsedMessage["messageType"] === "subscribe") {
+      } else if (messageType === "subscribe") {
         await handleWebsocketSubscribe(connection, ws, parsedMessage);
-      } else if (parsedMessage["messageType"] === "unsubscribe") {
+      } else if (messageType === "unsubscribe") {
         await handleWebsocketUnsubscribe(connection, ws, parsedMessage);
       } else {
         throw new TypedError({
@@ -587,7 +612,12 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
     }
   }
 
-  /** Called when a WebSocket connection closes. Removes presence from all channels and destroys the connection. */
+  /**
+   * Called when a WebSocket connection closes. Removes presence from all channels and destroys the connection.
+   *
+   * Never rejects: Bun exits the process when a WebSocket handler's promise rejects. A throwing
+   * `onDisconnect` hook is logged, and the remaining hooks and the cleanup still run.
+   */
   async handleWebSocketConnectionClose(ws: ServerWebSocket) {
     const { connection } = api.connections.find(
       "websocket",
@@ -604,7 +634,12 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
     this.wsChannelOpQueue.delete(connection.id);
 
     for (const hook of api.hooks.ws.onDisconnectHooks) {
-      await hook(connection);
+      try {
+        await hook(connection);
+      } catch (e) {
+        // Keep going: the connection must still be cleaned up below
+        logger.error(`Error in WebSocket onDisconnect hook: ${e}`);
+      }
     }
     this.wsRateMap.delete(connection.id);
 
@@ -756,5 +791,20 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
       response: builtResponse,
       actionName: actionName ?? undefined,
     };
+  }
+}
+
+/**
+ * Close a WebSocket, ignoring errors from a socket that is already closed.
+ *
+ * @param ws - The socket to close.
+ * @param code - WebSocket close code, e.g. 1011 for an unexpected server error.
+ * @param reason - Short close reason sent to the client.
+ */
+function closeWebSocket(ws: ServerWebSocket, code: number, reason: string) {
+  try {
+    ws.close(code, reason);
+  } catch (_e) {
+    // Socket may already be closed
   }
 }
