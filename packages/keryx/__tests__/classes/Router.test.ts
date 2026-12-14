@@ -113,6 +113,57 @@ describe("Router", () => {
       );
     });
 
+    test("percent-decodes :param values", () => {
+      const router = new Router();
+      router.compile([
+        action("player:get", "/players/:username"),
+        action("file:get", "/files/:name"),
+      ]);
+
+      expect(
+        router.match("/players/%E4%B7%80%E4%B7%81", HTTP_METHOD.GET),
+      ).toEqual({
+        actionName: "player:get",
+        pathParams: { username: "䷀䷁" },
+      });
+      expect(
+        router.match("/files/a%20b.txt", HTTP_METHOD.GET)?.pathParams?.name,
+      ).toBe("a b.txt");
+    });
+
+    test("an encoded slash decodes within a single :param", () => {
+      const router = new Router();
+      router.compile([action("file:get", "/files/:name")]);
+
+      expect(
+        router.match("/files/a%2Fb", HTTP_METHOD.GET)?.pathParams?.name,
+      ).toBe("a/b");
+    });
+
+    test("decodes each of multiple :params", () => {
+      const router = new Router();
+      router.compile([action("msg:get", "/channels/:channelId/messages/:id")]);
+
+      expect(
+        router.match(
+          "/channels/caf%C3%A9/messages/%F0%9F%8E%89",
+          HTTP_METHOD.GET,
+        )?.pathParams,
+      ).toEqual({ channelId: "café", id: "🎉" });
+    });
+
+    test("a malformed escape sequence passes through unchanged", () => {
+      const router = new Router();
+      router.compile([action("player:get", "/players/:username")]);
+
+      expect(
+        router.match("/players/%E4%B7", HTTP_METHOD.GET)?.pathParams?.username,
+      ).toBe("%E4%B7");
+      expect(
+        router.match("/players/100%", HTTP_METHOD.GET)?.pathParams?.username,
+      ).toBe("100%");
+    });
+
     test(":param is bounded by slashes — does not cross segments", () => {
       const router = new Router();
       router.compile([action("user:get", "/users/:id")]);

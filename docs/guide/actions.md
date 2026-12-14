@@ -125,6 +125,8 @@ web = { route: "/user/:id", method: HTTP_METHOD.GET };
 
 Routes support `:param` path parameters (like Express) and can also be RegExp patterns. There's no separate `routes.ts` file — the route lives on the action itself, right next to the handler that serves it.
 
+Path param values are percent-decoded before they reach your action, the same as query and body params: a request for `/user/caf%C3%A9` passes `id: "café"`. A value with a malformed escape sequence (like `%E4%B7`) is passed through as-is.
+
 Available methods: `GET`, `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`.
 
 ## Raw Request Bodies

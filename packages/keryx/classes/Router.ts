@@ -8,6 +8,26 @@ export type RouterMatch = {
   pathParams?: Record<string, string>;
 };
 
+/**
+ * Percent-decode a single captured path segment so actions receive the same
+ * decoded values they would get from query or body params (e.g. `a%20b.txt`
+ * becomes `a b.txt`, `%E4%B7%80` becomes `䷀`).
+ *
+ * A malformed escape sequence (e.g. a truncated `%E4%B7`) makes
+ * `decodeURIComponent` throw a `URIError`; in that case the raw segment is
+ * returned unchanged rather than failing the request.
+ *
+ * @param value - The raw, still-encoded path segment captured by the route matcher.
+ * @returns The decoded segment, or `value` unchanged if it can't be decoded.
+ */
+function decodePathSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 type DynamicRoute = {
   matcher: RegExp;
   paramNames: string[];
@@ -122,6 +142,8 @@ export class Router {
    * @param path - The request path (already stripped of any API prefix).
    * @param method - Uppercase HTTP method.
    * @returns The matched action name plus any extracted path parameters, or `null` if no route matched.
+   *   Path parameter values are percent-decoded (`/files/a%20b.txt` yields `"a b.txt"`); a value
+   *   with a malformed escape sequence is passed through unchanged.
    */
   match(path: string, method: HTTP_METHOD): RouterMatch | null {
     const actions = this.source();
@@ -144,7 +166,8 @@ export class Router {
       const pathParams: Record<string, string> = {};
       for (let i = 0; i < paramNames.length; i++) {
         const value = result[i + 1];
-        if (value !== undefined) pathParams[paramNames[i]] = value;
+        if (value !== undefined)
+          pathParams[paramNames[i]] = decodePathSegment(value);
       }
       return {
         actionName,
