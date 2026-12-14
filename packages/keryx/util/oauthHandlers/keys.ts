@@ -2,6 +2,7 @@
 export const clientKey = (id: string) => `oauth:client:${id}`;
 export const codeKey = (code: string) => `oauth:code:${code}`;
 export const accessKey = (token: string) => `oauth:token:${token}`;
+export const consentKey = (token: string) => `oauth:consent:${token}`;
 export const refreshKey = (token: string) => `oauth:refresh:${token}`;
 
 /**

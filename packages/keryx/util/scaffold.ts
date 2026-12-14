@@ -78,6 +78,7 @@ export async function generateOAuthTemplateContents(): Promise<
   const result = new Map<string, string>();
   const oauthTemplates = [
     "oauth-authorize.html",
+    "oauth-consent.html",
     "oauth-common.css",
     "lion.svg",
   ];

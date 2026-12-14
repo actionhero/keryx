@@ -120,10 +120,12 @@ MCP clients authenticate through OAuth 2.1 with PKCE. The OAuth flow renders a b
 
 ```ts
 // Must return this shape from login/signup actions used in OAuth
-type OAuthActionResponse = { user: { id: number } };
+type OAuthActionResponse = { user: { id: string | number; name?: string } };
 ```
 
 The OAuth page dynamically generates form fields from your action's Zod `inputs` schema — if you change the inputs on your login or signup action, the form updates automatically. Fields wrapped in `secret()` render as password inputs, and `.describe()` text is used for labels.
+
+If your app has its own sign-in (magic links, one-time codes, social sign-in), skip the form: tag an action with `mcp.isSessionAction`, and a user who is already signed in sees a consent screen instead. See [Signing In With an Existing Session](/guide/mcp#signing-in-with-an-existing-session).
 
 Logging an agent out works differently from the cookie logout above. There's no session to destroy — instead, `POST /oauth/revoke` with the client's token (RFC 7009), which invalidates the access and refresh pair together. `POST /oauth/introspect` (RFC 7662) reports whether a token is still live.
 

@@ -4,7 +4,12 @@ import { config } from "../../config";
 import { base64UrlEncode } from "../oauth";
 import { accessKey, codeKey, refreshKey } from "./keys";
 import { jsonResponse, oauthError, parseFormBody } from "./responses";
-import type { AuthCode, RefreshTokenData, TokenData } from "./types";
+import type {
+  AuthCode,
+  OAuthUserId,
+  RefreshTokenData,
+  TokenData,
+} from "./types";
 
 /**
  * Mint a new access/refresh token pair, store both in Redis with
@@ -15,17 +20,26 @@ import type { AuthCode, RefreshTokenData, TokenData } from "./types";
  * deletion to both keys without a secondary index.
  */
 async function issueTokenPair(
-  userId: number,
+  userId: OAuthUserId,
   clientId: string,
   scopes: string[],
+  clientName?: string,
 ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
   const accessToken = randomUUID();
   const refreshToken = randomUUID();
+  const named = clientName ? { clientName } : {};
 
-  const tokenData: TokenData = { userId, clientId, scopes, refreshToken };
+  const tokenData: TokenData = {
+    userId,
+    clientId,
+    ...named,
+    scopes,
+    refreshToken,
+  };
   const refreshData: RefreshTokenData = {
     userId,
     clientId,
+    ...named,
     scopes,
     accessToken,
   };
@@ -99,7 +113,12 @@ async function handleAuthorizationCodeGrant(
     return oauthError("invalid_grant", "PKCE verification failed");
   }
 
-  const pair = await issueTokenPair(codeData.userId, codeData.clientId, []);
+  const pair = await issueTokenPair(
+    codeData.userId,
+    codeData.clientId,
+    [],
+    codeData.clientName,
+  );
   return tokenResponse(pair.accessToken, pair.refreshToken, pair.expiresIn);
 }
 
@@ -134,6 +153,7 @@ async function handleRefreshTokenGrant(
     stored.userId,
     stored.clientId,
     stored.scopes,
+    stored.clientName,
   );
   return tokenResponse(pair.accessToken, pair.refreshToken, pair.expiresIn);
 }

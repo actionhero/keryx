@@ -174,8 +174,32 @@ export enum HTTP_METHOD {
 
 export const DEFAULT_QUEUE = "default";
 
+/**
+ * What an action tagged `mcp.isLoginAction`, `mcp.isSignupAction`, or
+ * `mcp.isSessionAction` returns: the user an OAuth grant is for. `id` may be a
+ * number (serial keys) or a string (UUIDs, prefixed ids). `name` is shown on
+ * the consent screen ("… wants to use your account as `name`").
+ */
 export type OAuthActionResponse = {
-  user: { id: number };
+  user: { id: string | number; name?: string };
+};
+
+/**
+ * MCP tool annotations: hints a client may use to describe a tool or decide
+ * whether to confirm a call. They are hints only, never a security boundary.
+ * @see {@link https://modelcontextprotocol.io/specification/2025-11-25/server/tools#tool-annotations}
+ */
+export type McpToolAnnotations = {
+  /** A human-readable title for the tool. Prefer `mcp.title`, which sets the tool's own title. */
+  title?: string;
+  /** The tool does not modify its environment. */
+  readOnlyHint?: boolean;
+  /** The tool may perform destructive updates (only meaningful when not read-only). */
+  destructiveHint?: boolean;
+  /** Calling the tool again with the same arguments has no additional effect. */
+  idempotentHint?: boolean;
+  /** The tool may interact with an open world of external entities. */
+  openWorldHint?: boolean;
 };
 
 export type McpActionConfig = {
@@ -198,6 +222,20 @@ export type McpActionConfig = {
   isLoginAction?: boolean;
   /** Tag as the OAuth signup action */
   isSignupAction?: boolean;
+  /**
+   * Tag as the OAuth **session** action: it reports who is signed in to the
+   * browser, so `/oauth/authorize` can ask that user for consent instead of
+   * asking them to sign in again. It runs with the request's session cookie,
+   * takes no inputs, and returns an {@link OAuthActionResponse}; an error (or
+   * no `user`) means nobody is signed in. When nobody is, the user is sent to
+   * `config.server.mcp.oauthSignInUrl` if it is set, or shown the login and
+   * signup form otherwise.
+   */
+  isSessionAction?: boolean;
+  /** A human-readable title for the MCP tool (`title` in `tools/list`). */
+  title?: string;
+  /** MCP tool annotations (`readOnlyHint`, `destructiveHint`, …). See {@link McpToolAnnotations}. */
+  annotations?: McpToolAnnotations;
   /**
    * Register this action as an MCP resource.
    * The action's `run()` must return `{ text: string; mimeType?: string }` or `{ blob: string; mimeType?: string }` (base64).

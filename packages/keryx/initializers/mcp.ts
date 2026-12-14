@@ -359,7 +359,13 @@ export class McpInitializer extends Initializer {
           token,
           clientId: tokenData.clientId,
           scopes: tokenData.scopes ?? [],
-          extra: { userId: tokenData.userId, ip },
+          extra: {
+            userId: tokenData.userId,
+            ip,
+            ...(tokenData.clientName
+              ? { clientName: tokenData.clientName }
+              : {}),
+          },
         };
       } else if (config.server.mcp.authMode === "optional") {
         // No token, but anonymous access is enabled: serve the request as an

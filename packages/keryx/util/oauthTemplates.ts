@@ -16,6 +16,8 @@ export type FormField = {
 
 export type OAuthTemplates = {
   authTemplate: string;
+  /** The consent screen shown to a user who is already signed in (`mcp.isSessionAction`). */
+  consentTemplate: string;
   commonCss: string;
   lionSvg: string;
   /** App's shared theme CSS, inlined after {@link commonCss} so its overrides win. */
@@ -54,13 +56,15 @@ export async function loadOAuthTemplates(
   rootDir: string,
   packageDir: string,
 ): Promise<OAuthTemplates> {
-  const [authTemplate, commonCss, lionSvg, themeCss] = await Promise.all([
-    resolveTemplate("oauth-authorize.html", rootDir, packageDir),
-    resolveTemplate("oauth-common.css", rootDir, packageDir),
-    resolveTemplate("lion.svg", rootDir, packageDir),
-    resolveThemeCss(),
-  ]);
-  return { authTemplate, commonCss, lionSvg, themeCss };
+  const [authTemplate, consentTemplate, commonCss, lionSvg, themeCss] =
+    await Promise.all([
+      resolveTemplate("oauth-authorize.html", rootDir, packageDir),
+      resolveTemplate("oauth-consent.html", rootDir, packageDir),
+      resolveTemplate("oauth-common.css", rootDir, packageDir),
+      resolveTemplate("lion.svg", rootDir, packageDir),
+      resolveThemeCss(),
+    ]);
+  return { authTemplate, consentTemplate, commonCss, lionSvg, themeCss };
 }
 
 /**
@@ -195,7 +199,10 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
  * @param params - The OAuth parameters for the page.
  * @returns An HTML fragment, or `""` when there is nothing meaningful to show.
  */
-function renderClientInfoHtml(params: AuthPageParams): string {
+function renderClientInfoHtml(
+  params: AuthPageParams,
+  includeName = true,
+): string {
   let host = "";
   try {
     const redirect = new URL(params.redirectUri);
@@ -205,10 +212,10 @@ function renderClientInfoHtml(params: AuthPageParams): string {
   } catch {
     host = "";
   }
-  if (!params.clientName && !host) return "";
+  if ((!includeName || !params.clientName) && !host) return "";
 
   const rows: string[] = [];
-  if (params.clientName) {
+  if (includeName && params.clientName) {
     rows.push(
       `<p><strong>${escapeHtml(params.clientName)}</strong> is requesting access to your account.</p>`,
     );
@@ -279,8 +286,86 @@ export function renderAuthPage(
     },
   );
 
-  return new Response(html, {
-    status: 200,
-    headers: { "Content-Type": "text/html; charset=utf-8" },
-  });
+  return htmlPageResponse(html);
+}
+
+/**
+ * Headers on every HTML page `/oauth/authorize` renders. The pages hold
+ * authorization decisions, so they are never cached and never framed: a
+ * framed consent screen could be clickjacked into approving.
+ */
+export const AUTHORIZE_PAGE_HEADERS: Record<string, string> = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Cache-Control": "no-store",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "frame-ancestors 'none'",
+};
+
+function htmlPageResponse(html: string, status = 200): Response {
+  return new Response(html, { status, headers: AUTHORIZE_PAGE_HEADERS });
+}
+
+export type ConsentPageParams = AuthPageParams & {
+  /** The single-use token that ties the decision to this browser session. */
+  consentToken: string;
+  /** How the signed-in user is named on the page (`user.name`), if known. */
+  userName?: string;
+};
+
+/**
+ * Render the consent screen for a user who is already signed in: "<client>
+ * wants to use your account as <user>", with Allow and Deny. Both post back to
+ * `/oauth/authorize` with `mode=consent`, the OAuth parameters, and the
+ * consent token.
+ *
+ * Template variables (`oauth-consent.html`): `clientLabel` (the client's name,
+ * or the redirect host when it gave none), `userName`, `errorHtml`,
+ * `clientInfoHtml` (the redirect host, and a warning for loopback redirects),
+ * and `hiddenFields`; partials `defaultThemeCss`, `commonCss`, `themeCss`, and
+ * `lionSvg`.
+ *
+ * @param params - The validated OAuth parameters, consent token, and user name.
+ * @param templates - Loaded OAuth template strings.
+ * @returns An HTML Response.
+ */
+export function renderConsentPage(
+  params: ConsentPageParams,
+  templates: OAuthTemplates,
+): Response {
+  let host = "";
+  try {
+    const redirect = new URL(params.redirectUri);
+    host = redirect.host || redirect.protocol;
+  } catch {
+    host = "";
+  }
+  const hiddenFields = `
+    <input type="hidden" name="mode" value="consent">
+    <input type="hidden" name="consent_token" value="${escapeHtml(params.consentToken)}">
+    <input type="hidden" name="client_id" value="${escapeHtml(params.clientId)}">
+    <input type="hidden" name="redirect_uri" value="${escapeHtml(params.redirectUri)}">
+    <input type="hidden" name="code_challenge" value="${escapeHtml(params.codeChallenge)}">
+    <input type="hidden" name="code_challenge_method" value="${escapeHtml(params.codeChallengeMethod)}">
+    <input type="hidden" name="response_type" value="${escapeHtml(params.responseType)}">
+    <input type="hidden" name="state" value="${escapeHtml(params.state)}">
+  `;
+  const html = Mustache.render(
+    templates.consentTemplate,
+    {
+      clientLabel: params.clientName || host || "An application",
+      userName: params.userName ?? "",
+      errorHtml: params.error
+        ? `<div class="error">${escapeHtml(params.error)}</div>`
+        : "",
+      clientInfoHtml: renderClientInfoHtml(params, false),
+      hiddenFields,
+    },
+    {
+      defaultThemeCss: DEFAULT_THEME_CSS,
+      commonCss: templates.commonCss,
+      lionSvg: templates.lionSvg,
+      themeCss: templates.themeCss,
+    },
+  );
+  return htmlPageResponse(html);
 }
