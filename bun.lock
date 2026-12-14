@@ -76,7 +76,7 @@
     },
     "packages/keryx": {
       "name": "keryx",
-      "version": "0.59.3",
+      "version": "0.59.4",
       "bin": {
         "keryx": "keryx.ts",
       },
