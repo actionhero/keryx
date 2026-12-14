@@ -23,7 +23,12 @@ import {
 import { randomUUID } from "crypto";
 import * as z4mini from "zod/v4-mini";
 import { api, logger } from "../api";
-import type { Action, McpTaskConfig, McpUiConfig } from "../classes/Action";
+import type {
+  Action,
+  McpTaskConfig,
+  McpToolAnnotations,
+  McpUiConfig,
+} from "../classes/Action";
 import { MCP_APP_MIME_TYPE } from "../classes/Action";
 import { CONNECTION_TYPE, Connection } from "../classes/Connection";
 import { McpUrlElicitationRequiredError } from "../classes/McpUrlElicitationRequiredError";
@@ -190,6 +195,45 @@ function mcpAuthenticationRequiredError(action: Action): TypedError {
 }
 
 /**
+ * The session data an authenticated MCP connection carries, so actions can
+ * tell who is calling and through which client (to attribute writes, say
+ * "via Claude"). Unknown values are left out.
+ *
+ * - `userId`: the user the OAuth access token was issued to.
+ * - `oauthClientId`: the OAuth `client_id` the token was issued to.
+ * - `oauthClientName`: that client's `client_name`, from registration or its
+ *   Client ID Metadata Document, when it gave one.
+ * - `mcpClientName`: the `clientInfo.name` the client sent in `initialize`.
+ *
+ * @param authInfo - The verified bearer-token context for the request.
+ * @param mcpServer - The session's server, for the client's `initialize` info.
+ */
+export function mcpSessionData(
+  authInfo: McpAuthInfo,
+  mcpServer?: McpServer,
+): McpConnectionSessionData {
+  const data: McpConnectionSessionData = {
+    userId: authInfo.extra?.userId as string | number,
+  };
+  if (authInfo.clientId) data.oauthClientId = authInfo.clientId;
+  const clientName = authInfo.extra?.clientName;
+  if (typeof clientName === "string" && clientName) {
+    data.oauthClientName = clientName;
+  }
+  const mcpClientName = mcpServer?.server.getClientVersion()?.name;
+  if (mcpClientName) data.mcpClientName = mcpClientName;
+  return data;
+}
+
+/** Session data on an authenticated MCP connection. See {@link mcpSessionData}. */
+export type McpConnectionSessionData = {
+  userId: string | number;
+  oauthClientId?: string;
+  oauthClientName?: string;
+  mcpClientName?: string;
+};
+
+/**
  * Create an authenticated MCP Connection from the auth info attached to an MCP request.
  * Shared by tool, resource, and prompt handlers to avoid duplicating connection setup.
  */
@@ -213,9 +257,9 @@ export async function createMcpConnection(
     isAnonymousMcpAuth(authInfo) ? undefined : authInfo?.token,
   );
 
-  if (authInfo?.extra?.userId) {
+  if (authInfo?.extra?.userId != null && authInfo.extra.userId !== "") {
     await connection.loadSession();
-    await connection.updateSession({ userId: authInfo.extra.userId });
+    await connection.updateSession(mcpSessionData(authInfo, mcpServer));
   }
 
   if (mcpServer && extra.signal) {
@@ -1053,13 +1097,19 @@ function registerTools(
     if (registered.has(toolName)) continue;
     registered.add(toolName);
     const toolConfig: {
+      title?: string;
       description?: string;
       inputSchema?: any;
+      annotations?: McpToolAnnotations;
       _meta?: Record<string, unknown>;
     } = {};
 
+    if (action.mcp?.title) toolConfig.title = action.mcp.title;
     if (action.description) {
       toolConfig.description = action.description;
+    }
+    if (action.mcp?.annotations) {
+      toolConfig.annotations = action.mcp.annotations;
     }
 
     toolConfig.inputSchema = action.inputs
