@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { Validator } from "@seriousme/openapi-schema-validator";
 import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
@@ -6,7 +9,11 @@ import { api } from "../../api";
 import { type Action, HTTP_METHOD } from "../../classes/Action";
 import { ErrorType } from "../../classes/TypedError";
 import { config } from "../../config";
-import { useTestServer } from "./../setup";
+import {
+  generateSwaggerSchemas,
+  type JSONSchema,
+} from "../../util/swaggerSchemaGenerator";
+import { HOOK_TIMEOUT, useTestServer } from "./../setup";
 
 const getUrl = useTestServer();
 
@@ -293,5 +300,96 @@ describe("swagger document validity", () => {
     }
     expect(body.error.key).toBe("count");
     expect(body.error.details).toBeDefined();
+  });
+});
+
+describe("swagger response schemas for template literal IDs", () => {
+  // The schema the generator produces for an action returning template-literal IDs,
+  // served in the real document and checked against a real response.
+  const source = `type Id<P extends "plr" | "gam"> = \`\${P}_\${string}\`;
+
+export class TemplateIds {
+  name = "test:template:ids";
+  async run() {
+    return {
+      player: "plr_1" as Id<"plr">,
+      either: "gam_2" as Id<"plr" | "gam">,
+      shout: "LOUD" as Uppercase<string>,
+    };
+  }
+}
+`;
+  let tmp: string;
+  let originalSchemas: Record<string, JSONSchema> | undefined;
+
+  beforeAll(async () => {
+    tmp = await mkdtemp(path.join(os.tmpdir(), "keryx-swagger-template-e2e-"));
+    await Bun.write(path.join(tmp, "app/actions/template.ts"), source);
+    const { responseSchemas } = await generateSwaggerSchemas({
+      rootDir: path.join(tmp, "app"),
+      packageDir: path.join(tmp, "framework"),
+      plugins: [],
+    });
+
+    originalSchemas = api.swagger.responseSchemas;
+    api.swagger.responseSchemas = {
+      ...originalSchemas,
+      "test:template:ids": responseSchemas["test:template:ids"],
+    };
+    api.actions.actions.push({
+      name: "test:template:ids",
+      web: { route: "/test/template-ids", method: HTTP_METHOD.GET },
+      run: async () => ({ player: "plr_1", either: "gam_2", shout: "LOUD" }),
+    } as unknown as Action);
+  }, HOOK_TIMEOUT);
+
+  afterAll(async () => {
+    api.actions.actions = api.actions.actions.filter(
+      (a) => a.name !== "test:template:ids",
+    );
+    if (originalSchemas) api.swagger.responseSchemas = originalSchemas;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("are strings, and the document is valid OpenAPI 3.1", async () => {
+    const res = await fetch(getUrl() + "/api/swagger");
+    const doc = (await res.json()) as Record<string, any>;
+    const schema = doc.components.schemas.test_template_ids_Response;
+    expect(schema.properties).toEqual({
+      player: { type: "string", pattern: "^plr_" },
+      either: {
+        oneOf: [
+          { type: "string", pattern: "^gam_" },
+          { type: "string", pattern: "^plr_" },
+        ],
+      },
+      shout: { type: "string" },
+    });
+
+    const result = await new Validator().validate(doc);
+    expect(result.errors ?? []).toEqual([]);
+    expect(result.valid).toBe(true);
+
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    expect(ajv.validateSchema(schema)).toBe(true);
+  });
+
+  test("the response the action sends validates against its schema", async () => {
+    const doc = (await (
+      await fetch(getUrl() + "/api/swagger")
+    ).json()) as Record<string, any>;
+    const validate = new Ajv2020({
+      strict: false,
+      validateFormats: false,
+    }).compile(doc.components.schemas.test_template_ids_Response);
+
+    const res = await fetch(getUrl() + "/api/test/template-ids");
+    const body = await res.json();
+    expect({ valid: validate(body), errors: validate.errors ?? null }).toEqual({
+      valid: true,
+      errors: null,
+    });
+    // A value outside the template is rejected
+    expect(validate({ ...(body as object), player: "gam_1" })).toBe(false);
   });
 });

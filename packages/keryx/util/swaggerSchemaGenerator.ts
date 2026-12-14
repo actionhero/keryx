@@ -31,9 +31,59 @@ export type JSONSchema = {
   additionalProperties?: boolean | JSONSchema;
   enum?: (string | number | boolean | null)[];
   const?: unknown;
+  pattern?: string;
   $ref?: string;
   description?: string;
 };
+
+/**
+ * Whether a type is a string on the wire but isn't `string` or a string literal: a template
+ * literal (`` `plr_${string}` ``) or a string mapping (`Uppercase<string>`). ts-morph has no
+ * helper for string mappings, but like template literals their apparent type is `String`.
+ *
+ * @param type - The type to check
+ */
+function isStringLike(type: Type): boolean {
+  if (type.isTemplateLiteral()) return true;
+  if (
+    type.isObject() ||
+    type.isUnion() ||
+    type.isIntersection() ||
+    type.isAny() ||
+    type.isUnknown()
+  ) {
+    return false;
+  }
+  return type.getApparentType().getSymbol()?.getName() === "String";
+}
+
+/** Escape text for use in an ECMA-262 regular expression (with the `u` flag). */
+function escapeRegExp(text: string): string {
+  return text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+}
+
+/**
+ * A `pattern` for a template literal whose holes are all `${string}`, such as
+ * `` `plr_${string}` `` (`^plr_`) or `` `${string}.json` `` (`\.json$`). Holes of any
+ * other type (`${number}`, a union of literals, ...) get no pattern.
+ *
+ * @param type - The type to describe
+ * @returns The pattern, or `undefined` when the type isn't such a template or the
+ *   template has no fixed text
+ */
+function templateLiteralPattern(type: Type): string | undefined {
+  if (!type.isTemplateLiteral()) return undefined;
+  // ts-morph is loaded whenever a `Type` exists; required here so this module doesn't
+  // load it at import time (see `generateSwaggerSchemas`).
+  const { ts } = require("ts-morph") as typeof import("ts-morph");
+  const { texts, types } = type.compilerType;
+  if (!types.every((t) => t.flags === ts.TypeFlags.String)) return undefined;
+  if (texts.every((text) => text === "")) return undefined;
+
+  const pattern = texts.map(escapeRegExp).join(".*");
+  const start = texts[0] === "" ? pattern.slice(2) : `^${pattern}`;
+  return texts[texts.length - 1] === "" ? start.slice(0, -2) : `${start}$`;
+}
 
 /**
  * Convert a ts-morph Type to JSON Schema format.
@@ -117,6 +167,12 @@ export function typeToJsonSchema(
     return { type: "null" };
   }
 
+  // Template literals (`plr_${string}`) and string mappings (`Uppercase<string>`)
+  if (isStringLike(type)) {
+    const pattern = templateLiteralPattern(type);
+    return pattern ? { type: "string", pattern } : { type: "string" };
+  }
+
   // Handle arrays
   if (type.isArray()) {
     const elementType = type.getArrayElementType();
@@ -140,11 +196,16 @@ export function typeToJsonSchema(
     // `getUnionTypes()` lists members in TypeScript's internal type-ID order,
     // which depends on the order files were read. Sort so the output depends
     // only on the code.
-    return {
-      oneOf: nonUndefinedTypes
-        .map((t) => typeToJsonSchema(t, visited, location))
-        .sort(compareUnionMembers),
-    };
+    // Members that map to the same schema (two branded IDs, two template literals
+    // without a pattern) are collapsed: under `oneOf`, a value that matches two
+    // identical members matches neither.
+    const members = new Map<string, JSONSchema>();
+    for (const t of nonUndefinedTypes) {
+      const member = typeToJsonSchema(t, visited, location);
+      members.set(JSON.stringify(member), member);
+    }
+    if (members.size === 1) return [...members.values()][0];
+    return { oneOf: [...members.values()].sort(compareUnionMembers) };
   }
 
   // Handle intersections. A branded primitive (`string & { readonly __brand: "Id" }`)
@@ -161,7 +222,8 @@ export function typeToJsonSchema(
           t.isNumber() ||
           t.isNumberLiteral() ||
           t.isBoolean() ||
-          t.isBooleanLiteral(),
+          t.isBooleanLiteral() ||
+          isStringLike(t),
       );
     if (primitive) return typeToJsonSchema(primitive, visited, location);
   }

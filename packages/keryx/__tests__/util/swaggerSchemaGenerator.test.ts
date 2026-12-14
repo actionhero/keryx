@@ -651,6 +651,140 @@ describe("generateSwaggerSchemas undefined", () => {
   });
 });
 
+describe("generateSwaggerSchemas template literal and string-mapping types", () => {
+  // Both used to fall through to `{ type: "object", additionalProperties: true }`.
+  let tmp: string;
+  let props: Record<string, JSONSchema>;
+
+  beforeAll(async () => {
+    tmp = await mkdtemp(path.join(os.tmpdir(), "keryx-swagger-template-"));
+    const rootDir = path.join(tmp, "app");
+
+    await Bun.write(
+      path.join(rootDir, "actions/template.ts"),
+      `type IdPrefix = "plr" | "gam";
+type Id<P extends IdPrefix> = \`\${P}_\${string}\`;
+type Brand<P extends string> = string & { readonly __brand: P };
+
+export class TemplateIds {
+  name = "template:ids";
+  async run() {
+    return {
+      player: "plr_1" as Id<"plr">,
+      either: "plr_1" as Id<"plr" | "gam">,
+      ids: [] as Id<"gam">[],
+      maybe: null as Id<"plr"> | null,
+      file: "a.json" as \`\${string}.json\`,
+      middle: "a-b" as \`\${string}-\${string}\`,
+      version: "v1.2" as \`v\${string}.\${string}\`,
+      special: "a.b(c" as \`a.b(\${string}\`,
+      numbered: "n1" as \`n\${number}\`,
+      shout: "X" as Uppercase<string>,
+      shouts: "X" as Uppercase<string> | Lowercase<string>,
+      brandedTemplate: "plr_1" as Id<"plr"> & { readonly __brand: "Player" },
+      brandedUnion: "u" as Brand<"User"> | Brand<"Game">,
+    };
+  }
+}
+`,
+    );
+
+    const { responseSchemas } = await generateSwaggerSchemas({
+      rootDir,
+      packageDir: path.join(tmp, "framework"),
+      plugins: [],
+    });
+    props = responseSchemas["template:ids"]?.properties ?? {};
+  }, HOOK_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("a literal-prefix template is a string with a prefix pattern", () => {
+    expect(props.player).toEqual({ type: "string", pattern: "^plr_" });
+    expect(props.ids).toEqual({
+      type: "array",
+      items: { type: "string", pattern: "^gam_" },
+    });
+    expect(props.maybe).toEqual({
+      oneOf: [{ type: "string", pattern: "^plr_" }, { type: "null" }],
+    });
+  });
+
+  test("a union of templates is a oneOf of patterned strings", () => {
+    expect(props.either).toEqual({
+      oneOf: [
+        { type: "string", pattern: "^gam_" },
+        { type: "string", pattern: "^plr_" },
+      ],
+    });
+  });
+
+  test("suffixes, middles and regex characters are handled", () => {
+    expect(props.file).toEqual({ type: "string", pattern: "\\.json$" });
+    expect(props.middle).toEqual({ type: "string", pattern: "-" });
+    expect(props.version).toEqual({ type: "string", pattern: "^v.*\\." });
+    expect(props.special).toEqual({ type: "string", pattern: "^a\\.b\\(" });
+  });
+
+  test("patterns are valid with the u flag and match the values they describe", () => {
+    const samples: Record<string, [string[], string[]]> = {
+      player: [
+        ["plr_1", "plr_"],
+        ["gam_1", "xplr_1"],
+      ],
+      file: [
+        ["a.json", ".json"],
+        ["a.jsonx", "ajson"],
+      ],
+      middle: [["a-b", "-"], ["ab"]],
+      version: [
+        ["v1.2", "v."],
+        ["1.2", "v12"],
+      ],
+      special: [
+        ["a.b(c", "a.b("],
+        ["axb(c", "a.b"],
+      ],
+    };
+    for (const [name, [matches, misses]] of Object.entries(samples)) {
+      const regex = new RegExp(props[name]?.pattern ?? "(?!)", "u");
+      for (const value of matches)
+        expect({ name, value, ok: regex.test(value) }).toEqual({
+          name,
+          value,
+          ok: true,
+        });
+      for (const value of misses)
+        expect({ name, value, ok: regex.test(value) }).toEqual({
+          name,
+          value,
+          ok: false,
+        });
+    }
+  });
+
+  test("a template with a non-string hole is a plain string", () => {
+    expect(props.numbered).toEqual({ type: "string" });
+  });
+
+  test("string mappings are strings", () => {
+    expect(props.shout).toEqual({ type: "string" });
+    // Two members with the same schema collapse into one
+    expect(props.shouts).toEqual({ type: "string" });
+  });
+
+  test("a branded template keeps its pattern", () => {
+    expect(props.brandedTemplate).toEqual({ type: "string", pattern: "^plr_" });
+  });
+
+  test("a union of branded strings is one string, not a oneOf of duplicates", () => {
+    // `oneOf` with two identical members rejects every value
+    expect(props.brandedUnion).toEqual({ type: "string" });
+  });
+});
+
 describe("generateSwaggerSchemas union member order", () => {
   // TypeScript orders a union's members by internal type ID: roughly when the
   // checker first met each one, which depends on file-read order. Two apps that
