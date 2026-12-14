@@ -516,6 +516,90 @@ export class NestedRecord {
   });
 });
 
+describe("generateSwaggerSchemas intersection types", () => {
+  // Branded primitives are intersections, which used to fall through to the
+  // `{ type: "object", additionalProperties: true }` fallback.
+  let tmp: string;
+  let responseSchemas: Record<string, JSONSchema>;
+
+  beforeAll(async () => {
+    tmp = await mkdtemp(path.join(os.tmpdir(), "keryx-swagger-intersection-"));
+    const rootDir = path.join(tmp, "app");
+
+    await Bun.write(
+      path.join(rootDir, "actions/branded.ts"),
+      `type Id<P extends string> = string & { readonly __brand: P };
+type Cents = number & { readonly brand: "Cents" };
+type Status = ("open" | "closed") & { readonly __brand: "Status" };
+type Named = { name: string };
+type Aged = { age?: number };
+
+export class Branded {
+  name = "branded";
+  async run() {
+    return {
+      id: "u_1" as Id<"User">,
+      ids: [] as Id<"Game">[],
+      price: 100 as Cents,
+      status: "open" as Status,
+      maybe: null as Id<"User"> | null,
+    };
+  }
+}
+
+export class Merged {
+  name = "merged";
+  async run() {
+    return { person: {} as Named & Aged };
+  }
+}
+`,
+    );
+
+    ({ responseSchemas } = await generateSwaggerSchemas({
+      rootDir,
+      packageDir: path.join(tmp, "framework"),
+      plugins: [],
+    }));
+  }, HOOK_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("a branded string is a string", () => {
+    const props = responseSchemas.branded?.properties;
+    expect(props?.id).toEqual({ type: "string" });
+    expect(props?.ids).toEqual({ type: "array", items: { type: "string" } });
+    expect(props?.maybe).toEqual({
+      oneOf: [{ type: "string" }, { type: "null" }],
+    });
+  });
+
+  test("a branded number is a number, whatever the brand key is called", () => {
+    expect(responseSchemas.branded?.properties?.price).toEqual({
+      type: "number",
+    });
+  });
+
+  test("branded literals keep their values", () => {
+    expect(responseSchemas.branded?.properties?.status).toEqual({
+      oneOf: [
+        { type: "string", const: "closed" },
+        { type: "string", const: "open" },
+      ],
+    });
+  });
+
+  test("an intersection of objects merges their properties", () => {
+    expect(responseSchemas.merged?.properties?.person).toEqual({
+      type: "object",
+      properties: { name: { type: "string" }, age: { type: "number" } },
+      required: ["name"],
+    });
+  });
+});
+
 describe("generateSwaggerSchemas union member order", () => {
   // TypeScript orders a union's members by internal type ID: roughly when the
   // checker first met each one, which depends on file-read order. Two apps that

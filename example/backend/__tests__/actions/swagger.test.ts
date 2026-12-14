@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { Validator } from "@seriousme/openapi-schema-validator";
+import Ajv2020 from "ajv/dist/2020";
 import { type Action, type ActionResponse, api } from "keryx";
 import type { Swagger } from "../../actions/swagger";
 import { useTestServer } from "./../setup";
@@ -6,13 +8,13 @@ import { useTestServer } from "./../setup";
 const getUrl = useTestServer();
 
 describe("swagger", () => {
-  test("the swagger endpoint returns valid OpenAPI 3.0 metadata", async () => {
+  test("the swagger endpoint returns valid OpenAPI 3.1 metadata", async () => {
     const res = await fetch(getUrl() + "/api/swagger");
     expect(res.status).toBe(200);
     const response = (await res.json()) as ActionResponse<Swagger>;
 
-    // OpenAPI 3.0 structure
-    expect(response.openapi).toBe("3.0.0");
+    // OpenAPI 3.1 structure
+    expect(response.openapi).toBe("3.1.0");
     expect(response.info.title).toBe("keryx-example-backend");
     expect(response.info.version).toBeDefined();
     expect(response.info.license).toBeDefined();
@@ -115,9 +117,12 @@ describe("swagger", () => {
     expect(
       swaggerPath.responses["200"]!.content["application/json"].schema,
     ).toBeDefined();
-    expect(
-      swaggerPath.responses["400"]!.content["application/json"].schema,
-    ).toBeDefined();
+    for (const status of ["400", "404", "422", "500"]) {
+      expect(
+        swaggerPath.responses[status]!.content["application/json"].schema,
+      ).toEqual({ $ref: "#/components/schemas/ErrorResponse" });
+    }
+    expect(response.components.schemas.ErrorResponse).toBeDefined();
   });
 
   test("swagger groups actions by tags", async () => {
@@ -316,5 +321,82 @@ describe("swagger", () => {
     expect(resolved).toBeDefined();
     expect(resolved.type).toBe("object");
     expect(resolved.properties!.user).toBeDefined();
+  });
+
+  test("the whole document is valid OpenAPI 3.1", async () => {
+    const res = await fetch(getUrl() + "/api/swagger");
+    const doc = await res.json();
+
+    // The swagger action's own response schema describes JSON Schema objects, so it
+    // has a property named `$ref`. That's valid, but the validator follows every
+    // `$ref` key as a reference, so rename those properties in the copy it checks.
+    const renameRefProperties = (node: unknown): unknown => {
+      if (Array.isArray(node)) return node.map(renameRefProperties);
+      if (!node || typeof node !== "object") return node;
+      return Object.fromEntries(
+        Object.entries(node).map(([key, value]) => {
+          if (key === "properties" && value && typeof value === "object") {
+            return [
+              key,
+              Object.fromEntries(
+                Object.entries(value).map(([name, propSchema]) => [
+                  name === "$ref" ? "__ref" : name,
+                  renameRefProperties(propSchema),
+                ]),
+              ),
+            ];
+          }
+          return [key, renameRefProperties(value)];
+        }),
+      );
+    };
+
+    const result = await new Validator().validate(
+      renameRefProperties(doc) as Record<string, unknown>,
+    );
+    expect(result.errors ?? []).toEqual([]);
+    expect(result.valid).toBe(true);
+
+    // The OpenAPI 3.1 meta-schema doesn't descend into schema objects, so check
+    // each component against JSON Schema 2020-12, the dialect OpenAPI 3.1 uses.
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    const schemas = (doc as ActionResponse<Swagger>).components.schemas;
+    for (const [name, schema] of Object.entries(schemas)) {
+      const valid = ajv.validateSchema(schema);
+      expect({ name, valid, errors: ajv.errors ?? null }).toEqual({
+        name,
+        valid: true,
+        errors: null,
+      });
+    }
+  });
+
+  test("error responses match the documented error schema", async () => {
+    const swagger = (await (
+      await fetch(getUrl() + "/api/swagger")
+    ).json()) as ActionResponse<Swagger>;
+    const errorSchema = swagger.components.schemas.ErrorResponse;
+
+    // user:create with a missing param fails validation
+    const res = await fetch(getUrl() + "/api/user", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "x" }),
+    });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    const body = (await res.json()) as { error: Record<string, unknown> };
+
+    const validate = new Ajv2020({
+      strict: false,
+      validateFormats: false,
+    }).compile(errorSchema);
+    expect({ valid: validate(body), errors: validate.errors ?? null }).toEqual({
+      valid: true,
+      errors: null,
+    });
+    const documented = Object.keys(errorSchema.properties!.error!.properties!);
+    for (const key of Object.keys(body.error)) {
+      expect(documented).toContain(key);
+    }
   });
 });

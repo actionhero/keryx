@@ -4,7 +4,7 @@ description: Type-safe API clients for Keryx — from zero-tooling type imports 
 
 # Typed Clients
 
-Keryx gives you type-safe API responses out of the box. Every [action](/guide/actions) defines its inputs as a Zod schema and its outputs as the return type of `run()`. The framework exposes `ActionParams<A>` and `ActionResponse<A>` to infer both sides at compile time — and the built-in [Swagger action](/reference/actions) generates a complete OpenAPI 3.0.0 spec from that same metadata.
+Keryx gives you type-safe API responses out of the box. Every [action](/guide/actions) defines its inputs as a Zod schema and its outputs as the return type of `run()`. The framework exposes `ActionParams<A>` and `ActionResponse<A>` to infer both sides at compile time — and the built-in [Swagger action](/reference/actions) generates a complete OpenAPI 3.1.0 spec from that same metadata.
 
 This page covers three approaches to consuming your API from a TypeScript frontend, from simplest to most powerful.
 
@@ -109,6 +109,10 @@ const { data: messages } = await client.GET("/messages/list", {
 ```
 
 Keryx's Swagger action uses `z.toJSONSchema()` with `io: "input"` to generate request schemas (the pre-transform Zod input, which is what clients actually send) and [ts-morph](https://ts-morph.com/) to generate response schemas from your action's return types. The generated OpenAPI spec includes path parameters, query parameters, request bodies, and response shapes — `openapi-typescript` picks all of this up.
+
+The spec is OpenAPI 3.1, so its schemas are JSON Schema 2020-12: a literal is `const`, and `null` is `{ "type": "null" }`. A branded type such as `string & { readonly __brand: "UserId" }` is documented as the primitive it wraps (`{ "type": "string" }`). An intersection of object types becomes one object with the properties merged.
+
+Every operation's `400`, `404`, `422`, and `500` responses point to the shared `ErrorResponse` schema in `components.schemas`. It describes the body the server sends on failure: `{ "error": { "message", "type", "timestamp", "key"?, "value"?, "details"?, "stack"? } }`.
 
 ::: tip Automate type generation
 Add a script to your `package.json` so types stay fresh:
