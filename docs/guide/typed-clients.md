@@ -112,6 +112,8 @@ Keryx's Swagger action uses `z.toJSONSchema()` with `io: "input"` to generate re
 
 The spec is OpenAPI 3.1, so its schemas are JSON Schema 2020-12: a literal is `const`, and `null` is `{ "type": "null" }`. A branded type such as `string & { readonly __brand: "UserId" }` is documented as the primitive it wraps (`{ "type": "string" }`). A template literal type such as `` `plr_${string}` `` is a string too, with a `pattern` (`^plr_`) when every hole is `${string}`, and string mappings such as `Uppercase<string>` are plain strings. An intersection of object types becomes one object with the properties merged.
 
+The spec is the same on every machine, so you can commit it and check it in CI. Object properties (and `required`) are listed in source order: an intersection's members as written, then each member's properties as declared. Keys with no declaration of their own, such as those of `Record<"a" | "b", T>` or a Drizzle `$inferSelect`, come after the declared ones, sorted by name. Union members are sorted by type, then value.
+
 Every operation lists one error response per status the server can send: each status in `ErrorStatusCodes` (merged with your app's `config.server.web.errorStatusCodes`), `400` and `413` for request bodies it can't read, and `default` for a `TypedError` thrown with its own `status`. They all point to the shared `ErrorResponse` schema in `components.schemas`, which describes the body the server sends on failure: `{ "error": { "message", "type", "timestamp", "key"?, "value"?, "details"?, "stack"? } }`.
 
 ::: tip Automate type generation

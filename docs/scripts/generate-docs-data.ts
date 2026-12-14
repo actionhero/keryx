@@ -9,6 +9,7 @@ import { existsSync } from "fs";
 import { mkdir } from "fs/promises";
 import path from "path";
 import { Project, type Type, ts } from "ts-morph";
+import { propertiesInSourceOrder } from "../../packages/keryx/util/propertyOrder";
 import { compareUnionMembers } from "../../packages/keryx/util/unionOrder";
 
 const repoRoot = path.resolve(import.meta.dir, "../..");
@@ -92,7 +93,8 @@ function typeToJsonSchema(
     const properties: Record<string, JSONSchema> = {};
     const required: string[] = [];
 
-    for (const prop of type.getProperties()) {
+    // Source order, not TypeScript's internal type-ID order
+    for (const prop of propertiesInSourceOrder(type)) {
       const name = prop.getName();
       if (name.startsWith("_")) continue;
       let propType: Type | undefined;

@@ -11,9 +11,10 @@ import type {
 } from "ts-morph";
 import type { KeryxPlugin } from "../classes/Plugin";
 import { config } from "../config";
+import { comparePropertyOrder, propertiesInSourceOrder } from "./propertyOrder";
 import { compareUnionMembers } from "./unionOrder";
 
-export { compareUnionMembers };
+export { comparePropertyOrder, compareUnionMembers };
 
 /** Directory (relative to the app root) holding build-time generated artifacts. */
 export const SCHEMA_CACHE_DIR = ".cache";
@@ -90,6 +91,8 @@ function templateLiteralPattern(type: Type): string | undefined {
  *
  * Union members are sorted with {@link compareUnionMembers}, so the same code
  * always produces the same schema regardless of the order source files were read.
+ * Object properties (and `required`) are listed in source order with
+ * {@link propertiesInSourceOrder}, for the same reason.
  *
  * Object properties are typed through their declaration when they have one. Properties
  * synthesized by a mapped type (e.g. the keys of `Record<"a" | "b", string>`) have no
@@ -211,7 +214,8 @@ export function typeToJsonSchema(
   // Handle intersections. A branded primitive (`string & { readonly __brand: "Id" }`)
   // is that primitive on the wire, so describe it as the primitive. An intersection
   // of object types falls through to the object case below, which merges the
-  // members' properties (ts-morph reports the combined property list).
+  // members' properties (ts-morph reports the combined property list; the object
+  // case puts it in source order).
   if (type.isIntersection()) {
     const primitive = type
       .getIntersectionTypes()
@@ -242,7 +246,9 @@ export function typeToJsonSchema(
     const properties: Record<string, JSONSchema> = {};
     const required: string[] = [];
 
-    const typeProperties = type.getProperties();
+    // `getProperties()` order follows TypeScript's internal type IDs for mapped types
+    // and intersections of them, which vary between machines. Use source order.
+    const typeProperties = propertiesInSourceOrder(type);
     for (const prop of typeProperties) {
       const propName = prop.getName();
       // Skip internal properties

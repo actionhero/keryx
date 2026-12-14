@@ -4,6 +4,7 @@ import os from "os";
 import path from "path";
 import { api } from "../../api";
 import {
+  comparePropertyOrder,
   compareUnionMembers,
   computeActionsHash,
   generateSwaggerSchemas,
@@ -463,10 +464,11 @@ export class NestedRecord {
   });
 
   test("Record with literal keys lists each key as a required property", () => {
+    // The keys have no declaration to give them a source order, so they are by name
     expect(responseSchemas["record:literal"]?.properties?.urls).toEqual({
       type: "object",
-      properties: { "64": { type: "string" }, "256": { type: "string" } },
-      required: ["64", "256"],
+      properties: { "256": { type: "string" }, "64": { type: "string" } },
+      required: ["256", "64"],
     });
   });
 
@@ -510,8 +512,8 @@ export class NestedRecord {
     };
     expect(responseSchemas["record:nested"]).toEqual({
       type: "object",
-      properties: { small: value, large: value },
-      required: ["small", "large"],
+      properties: { large: value, small: value },
+      required: ["large", "small"],
     });
   });
 });
@@ -896,6 +898,107 @@ describe("generateSwaggerSchemas union member order", () => {
       type: "boolean",
       const: false,
     });
+  });
+});
+
+describe("generateSwaggerSchemas property order", () => {
+  // `getProperties()` lists a mapped type's keys (Pick, Omit, Drizzle's
+  // `$inferSelect`) in internal type-ID order, and an intersection lists its
+  // members' properties in turn. Type IDs depend on what the checker met first, so
+  // the same code produced different `properties` and `required` orders on
+  // different machines.
+  let tmp: string;
+
+  const action = `type Columns = { placeId: string; noteId: string; body: string; mediaIds: string[] };
+type Selected<T> = { [K in keyof T as K extends "placeId" ? never : K]: T[K] };
+
+export class PlayNote {
+  name = "play:note";
+  async run() {
+    return {
+      picked: {} as { placeId: string } & Pick<Columns, "body" | "noteId"> & { mediaIds: string[] },
+      remapped: {} as { placeId: string } & Selected<Columns>,
+      keys: {} as { first: string } & Record<"b" | "a", number>,
+    };
+  }
+}
+`;
+
+  // Declared ahead of the action under test, so the checker meets these keys first
+  // and gives them lower type IDs. (It shares the file: the order files are globbed
+  // in varies by filesystem.)
+  const primers = [
+    "",
+    `export class Primer {
+  name = "primer";
+  async run() {
+    return { k: "mediaIds" as "mediaIds" | "body" | "noteId" | "a" | "b" };
+  }
+}
+`,
+  ];
+
+  let schemas: (JSONSchema | undefined)[];
+
+  beforeAll(async () => {
+    tmp = await mkdtemp(path.join(os.tmpdir(), "keryx-swagger-props-"));
+    schemas = [];
+    for (const [i, primer] of primers.entries()) {
+      const rootDir = path.join(tmp, `app${i}`);
+      await Bun.write(path.join(rootDir, "actions/note.ts"), primer + action);
+      const { responseSchemas } = await generateSwaggerSchemas({
+        rootDir,
+        packageDir: path.join(tmp, "framework"),
+        plugins: [],
+      });
+      schemas.push(responseSchemas["play:note"]);
+    }
+  }, HOOK_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("the same code produces the same schema whatever order keys were first seen", () => {
+    expect(schemas[0]).toBeDefined();
+    expect(JSON.stringify(schemas[1])).toBe(JSON.stringify(schemas[0]));
+  });
+
+  for (const i of primers.keys()) {
+    test(`intersection members and their properties are in source order (app ${i})`, () => {
+      const props = schemas[i]?.properties;
+      const order = ["placeId", "noteId", "body", "mediaIds"];
+      expect(Object.keys(props?.picked?.properties ?? {})).toEqual(order);
+      expect(props?.picked?.required).toEqual(order);
+      expect(Object.keys(props?.remapped?.properties ?? {})).toEqual(order);
+      expect(props?.remapped?.required).toEqual(order);
+    });
+
+    test(`keys with no declaration follow declared ones, by name (app ${i})`, () => {
+      const keys = schemas[i]?.properties?.keys;
+      expect(Object.keys(keys?.properties ?? {})).toEqual(["first", "a", "b"]);
+      expect(keys?.required).toEqual(["first", "a", "b"]);
+    });
+  }
+});
+
+describe("comparePropertyOrder", () => {
+  test("orders by member, then file and position, then undeclared keys by name", () => {
+    const ordered = [
+      { name: "placeId", member: 0, file: "/app/b.ts", pos: 5 },
+      { name: "noteId", member: 1, file: "/app/a.ts", pos: 90 },
+      { name: "body", member: 1, file: "/app/b.ts", pos: 10 },
+      { name: "mediaIds", member: 1, file: "/app/b.ts", pos: 40 },
+      { name: "a", member: 1 },
+      { name: "b", member: 1 },
+      { name: "extra", member: 2, file: "/app/a.ts", pos: 0 },
+    ];
+    // Every rotation of the reversed list, so no input order happens to be sorted
+    const reversed = [...ordered].reverse();
+    for (let i = 0; i < reversed.length; i++) {
+      const shuffled = [...reversed.slice(i), ...reversed.slice(0, i)];
+      expect(shuffled.sort(comparePropertyOrder)).toEqual(ordered);
+    }
   });
 });
 
