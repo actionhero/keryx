@@ -600,6 +600,57 @@ export class Merged {
   });
 });
 
+describe("generateSwaggerSchemas undefined", () => {
+  // `undefined` isn't a JSON type, so `{ type: "undefined" }` made the document invalid.
+  let tmp: string;
+  let responseSchemas: Record<string, JSONSchema>;
+
+  beforeAll(async () => {
+    tmp = await mkdtemp(path.join(os.tmpdir(), "keryx-swagger-undefined-"));
+    const rootDir = path.join(tmp, "app");
+
+    await Bun.write(
+      path.join(rootDir, "actions/undefined.ts"),
+      `export class WithUndefined {
+  name = "undefined";
+  async run() {
+    return {
+      kept: "x",
+      gone: undefined,
+      holes: [undefined] as undefined[],
+    };
+  }
+}
+`,
+    );
+
+    ({ responseSchemas } = await generateSwaggerSchemas({
+      rootDir,
+      packageDir: path.join(tmp, "framework"),
+      plugins: [],
+    }));
+  }, HOOK_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("a property that is always undefined is left out, as JSON.stringify does", () => {
+    expect(responseSchemas.undefined?.properties?.gone).toBeUndefined();
+    expect(responseSchemas.undefined?.required).not.toContain("gone");
+    expect(responseSchemas.undefined?.properties?.kept).toEqual({
+      type: "string",
+    });
+  });
+
+  test("undefined elsewhere is null, as JSON.stringify writes it", () => {
+    expect(responseSchemas.undefined?.properties?.holes).toEqual({
+      type: "array",
+      items: { type: "null" },
+    });
+  });
+});
+
 describe("generateSwaggerSchemas union member order", () => {
   // TypeScript orders a union's members by internal type ID: roughly when the
   // checker first met each one, which depends on file-read order. Two apps that

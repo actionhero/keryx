@@ -111,8 +111,10 @@ export function typeToJsonSchema(
     return { type: "null" };
   }
 
+  // `undefined` isn't a JSON type. `JSON.stringify` writes it as `null` in an array;
+  // object properties that can only be `undefined` are left out below.
   if (type.isUndefined()) {
-    return { type: "undefined" as any };
+    return { type: "null" };
   }
 
   // Handle arrays
@@ -195,6 +197,9 @@ export function typeToJsonSchema(
       // Skip methods — they are not JSON-serializable data and would otherwise
       // leak into the response schema as empty objects (e.g. a `toJSON` helper).
       if (propType.getCallSignatures().length > 0) continue;
+
+      // A property that is always `undefined` never appears in the JSON
+      if (propType.isUndefined()) continue;
 
       properties[propName] = typeToJsonSchema(propType, newVisited, location);
 
