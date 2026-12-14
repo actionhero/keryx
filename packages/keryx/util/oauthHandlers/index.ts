@@ -13,9 +13,11 @@ export { handleRevoke } from "./revoke";
 export { handleToken } from "./token";
 export {
   type AuthCode,
+  type ConsentRecord,
   OAUTH_PATHS,
   OAUTH_WELL_KNOWN_PATHS,
   type OAuthClient,
+  type OAuthUserId,
   type RefreshTokenData,
   type TokenData,
 } from "./types";

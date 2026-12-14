@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Allow access?</title>
+    <style>
+      {{> defaultThemeCss}}
+      {{> commonCss}}
+      .actions {
+        display: flex;
+        gap: 12px;
+        margin-top: 16px;
+      }
+      button.secondary {
+        background: transparent;
+        color: var(--keryx-color-text);
+        border: 1px solid var(--keryx-color-border);
+      }
+      button.secondary:hover {
+        background: color-mix(in srgb, var(--keryx-color-text) 6%, transparent);
+      }
+      {{> themeCss}}
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h2>Allow access?</h2>
+      {{{errorHtml}}}
+      <p>
+        <strong>{{clientLabel}}</strong> wants to use your account{{#userName}}
+        as <strong>{{userName}}</strong>{{/userName}}.
+      </p>
+      {{{clientInfoHtml}}}
+      <form method="POST" action="/oauth/authorize">
+        {{{hiddenFields}}}
+        <div class="actions">
+          <button type="submit" name="decision" value="deny" class="secondary">
+            Deny
+          </button>
+          <button type="submit" name="decision" value="approve">Allow</button>
+        </div>
+      </form>
+    </div>
+    <div class="lion">{{> lionSvg}}</div>
+  </body>
+</html>

@@ -132,10 +132,10 @@ export class OAuthInitializer extends Initializer {
         return appendHeaders(await handleRegister(req), corsHeaders);
       }
       if (path === OAUTH_PATHS.authorize && method === "GET") {
-        return await handleAuthorizeGet(url, templates);
+        return await handleAuthorizeGet(url, templates, { req, origin, ip });
       }
       if (path === OAUTH_PATHS.authorize && method === "POST") {
-        return handleAuthorizePost(req, templates, origin);
+        return handleAuthorizePost(req, templates, origin, ip);
       }
       if (path === OAUTH_PATHS.token && method === "POST") {
         return appendHeaders(await handleToken(req), corsHeaders);

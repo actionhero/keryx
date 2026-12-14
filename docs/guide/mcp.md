@@ -54,6 +54,7 @@ For each opted-in action:
 1. **Name** — The action name is converted to a valid MCP tool name by replacing `:` with `-` (e.g., `user:create` → `user-create`)
 2. **Description** — The action's `description` property becomes the tool description
 3. **Input schema** — The action's Zod `inputs` schema is converted to JSON Schema for tool parameter definitions
+4. **Title and annotations** — `mcp.title` and `mcp.annotations`, when set, become the tool's `title` and `annotations` (see [Tool Annotations](#tool-annotations))
 
 ```ts
 // This action...
@@ -98,13 +99,41 @@ The full `mcp` property is of type `McpActionConfig`:
 | `public`         | `boolean`             | `false` | Let anonymous clients use this action when `MCP_AUTH_MODE=optional` (see [Public (Anonymous) Access](#public-anonymous-access)) |
 | `isLoginAction`  | `boolean`             | —       | Tag as the login action for the OAuth flow                                         |
 | `isSignupAction` | `boolean`             | —       | Tag as the signup action for the OAuth flow                                        |
+| `isSessionAction` | `boolean`            | —       | Tag as the action that reports who is signed in to the browser, so the OAuth flow can ask for consent instead of a password (see [Signing In With an Existing Session](#signing-in-with-an-existing-session)) |
+| `title`          | `string`              | —       | The tool's human-readable title in `tools/list`                                    |
+| `annotations`    | `McpToolAnnotations`  | —       | Tool annotations (`readOnlyHint`, `destructiveHint`, …; see [Tool Annotations](#tool-annotations)) |
 | `resource`       | `object`              | —       | Expose this action as an MCP resource (see [Resources](#resources) below)          |
 | `prompt`         | `object`              | —       | Expose this action as an MCP prompt (see [Prompts](#prompts) below)                |
 | `ui`             | `McpUiConfig`         | —       | Render the tool's result as an interactive UI (see [MCP Apps](./mcp-apps.md))      |
 | `responseFormat` | `MCP_RESPONSE_FORMAT` | `JSON`  | Response format for MCP tool calls (see [Response Format](#response-format) below) |
 | `task`           | `McpTaskConfig`       | —       | Let clients start the tool and check on it later (see [Tasks](#tasks) below)        |
 
-The `isLoginAction` and `isSignupAction` markers tell the OAuth system which actions to invoke when users authenticate through the MCP authorization page. These actions must return `OAuthActionResponse` (`{ user: { id: number } }`).
+The `isLoginAction` and `isSignupAction` markers tell the OAuth system which actions to invoke when users authenticate through the MCP authorization page. These actions must return `OAuthActionResponse` (`{ user: { id: string | number; name?: string } }`). The id can be a serial number or a string such as a UUID or a prefixed id (`usr_…`); it comes back to your actions as `userId` in the MCP connection's session.
+
+## Tool Annotations
+
+Annotations are hints that tell a client what a tool does, so it can label the tool or decide whether to ask the user before calling it. Set them on the action:
+
+```ts
+export class GameFinish implements Action {
+  name = "game:finish";
+  mcp = {
+    tool: true,
+    title: "Finish the game",
+    annotations: { destructiveHint: true, idempotentHint: false },
+  };
+  // ...
+}
+```
+
+| Annotation        | Meaning                                                               |
+| ----------------- | --------------------------------------------------------------------- |
+| `readOnlyHint`    | The tool doesn't change anything                                      |
+| `destructiveHint` | The tool may make changes that can't be undone (ignored when read-only) |
+| `idempotentHint`  | Calling it again with the same arguments has no further effect        |
+| `openWorldHint`   | The tool reaches things outside your app, such as the web             |
+
+They're hints, not permissions. A client is free to ignore them, and a malicious one will, so keep the real checks in middleware.
 
 ## Elicitation
 
@@ -495,7 +524,7 @@ MCP clients authenticate using OAuth 2.1 with PKCE (Proof Key for Code Exchange)
 3. Client fetches `/.well-known/oauth-authorization-server` for endpoints
 4. Client identifies itself — either with a [Client ID Metadata Document](#client-id-metadata-documents) URL (preferred) or by registering dynamically via `POST /oauth/register`
 5. Client opens a browser to `/oauth/authorize` with PKCE challenge
-6. User logs in or signs up on the authorization page
+6. User logs in or signs up on the authorization page — or, with a [session action](#signing-in-with-an-existing-session), approves the request on a consent screen as the user already signed in
 7. Server issues an authorization code and redirects back
 8. Client exchanges the code for an access token and a refresh token at `POST /oauth/token`
 9. Client includes `Authorization: Bearer <token>` on subsequent MCP requests
@@ -508,13 +537,67 @@ MCP clients authenticate using OAuth 2.1 with PKCE (Proof Key for Code Exchange)
 | `/.well-known/oauth-protected-resource`   | GET    | Resource metadata (RFC 9728)                   |
 | `/.well-known/oauth-authorization-server` | GET    | Authorization server metadata (RFC 8414)       |
 | `/oauth/register`                         | POST   | Dynamic client registration                    |
-| `/oauth/authorize`                        | GET    | Authorization page (login/signup form)         |
-| `/oauth/authorize`                        | POST   | Process login/signup form submission           |
+| `/oauth/authorize`                        | GET    | Authorization page (login/signup form or consent screen) |
+| `/oauth/authorize`                        | POST   | Process the login/signup form or the consent decision |
 | `/oauth/token`                            | POST   | Exchange authorization code or refresh token   |
 | `/oauth/introspect`                       | POST   | Token introspection (RFC 7662)                 |
 | `/oauth/revoke`                           | POST   | Token revocation (RFC 7009)                    |
 
 All six are advertised in the authorization server metadata document, so a conforming client discovers them without hardcoding paths. None require client authentication — `token_endpoint_auth_methods_supported` is `["none"]`, since public clients using PKCE hold no secret.
+
+### Signing In With an Existing Session
+
+A login form built from one action works when your users sign in with a password. It doesn't when they sign in with a magic link, a one-time code, or Google: none of those fit in a single synchronous form post. If your app already has a sign-in flow, reuse it. Tag one action with `mcp.isSessionAction`, and `/oauth/authorize` asks *it* who is signed in:
+
+```ts
+export class SessionCurrent implements Action {
+  name = "session:current";
+  mcp = { isSessionAction: true };
+  middleware = [SessionMiddleware]; // your own session check
+
+  async run(_params: {}, connection: Connection<SessionImpl>) {
+    const user = await loadUser(connection.session!.data.userId);
+    return { user: { id: user.id, name: user.name } };
+  }
+}
+```
+
+The action runs over HTTP with the browser's session cookie, so your session middleware applies as it does for any request. It takes no inputs and returns an `OAuthActionResponse`. Throwing (or returning no `user`) means nobody is signed in. A request without a session cookie, or with one for a session that doesn't exist, never reaches the action and never creates a session.
+
+With a session action, `GET /oauth/authorize`:
+
+1. **Validates the request first.** The client must resolve, the `redirect_uri` must be one it registered, `response_type` must be `code`, and PKCE must use S256 with a challenge. An invalid request gets the error page, never a redirect to an unvalidated URI.
+2. **Signed in:** renders the consent screen (`oauth-consent.html`): "*client* wants to use your account as *name*", with Allow and Deny.
+3. **Signed out:** redirects to `config.server.mcp.oauthSignInUrl` (`MCP_OAUTH_SIGN_IN_URL`) with the full authorize URL in the `return` query parameter. Sign the user in, then send the browser back to `return`, and they land on the consent screen. Without a sign-in URL, the login and signup form is shown as before.
+
+The consent form posts `mode=consent` and `decision=approve` or `deny` with a single-use consent token. The token is stored in Redis for `oauthCodeTtl` seconds, and a decision only counts when the browser posting it holds the same session and posts the same client, redirect URI, code challenge, and state the screen was rendered for. The session action runs again, so signing out in another tab ends the request. Allow issues the authorization code; Deny redirects to the client with `error=access_denied`.
+
+Mind your cookie's `SameSite` setting. With the default `Strict`, the browser leaves the session cookie off when the user arrives from the MCP client's site, so they're sent to your sign-in page even when signed in. Your sign-in page sees the session (it's same-site), sends them straight back to `return`, and the consent screen appears. With `Lax`, they skip that hop.
+
+The sign-in page is yours, so check `return` before you follow it: accept only your own authorize URL (`https://api.example.com/oauth/authorize?…`), or the sign-in page becomes an open redirect.
+
+Every page `/oauth/authorize` renders is sent with `Cache-Control: no-store`, `X-Frame-Options: DENY`, and `Content-Security-Policy: frame-ancestors 'none'`. A consent screen that can be framed can be clickjacked into approving.
+
+### Who Is Calling
+
+An authenticated MCP connection's session carries who the token was issued to and through which client, so an action can attribute what it does ("added via Claude"):
+
+| Session key       | Value                                                                  |
+| ----------------- | ---------------------------------------------------------------------- |
+| `userId`          | The user the access token was issued to (`user.id` from the login, signup, or session action) |
+| `oauthClientId`   | The OAuth `client_id` the token was issued to                          |
+| `oauthClientName` | That client's `client_name`, from registration or its metadata document, when it gave one |
+| `mcpClientName`   | The `clientInfo.name` the client sent in `initialize`                  |
+
+Keys with no value are left out. The client name is copied onto the access token when the code is exchanged and carried through every refresh. Both names are self-asserted by the client: use them for display, never for authorization.
+
+```ts
+async run(params: ActionParams<NoteCreate>, connection: Connection) {
+  const { oauthClientName, mcpClientName } = connection.session?.data ?? {};
+  const via = oauthClientName ?? mcpClientName; // e.g. "Claude"
+  // ...
+}
+```
 
 ### Refresh Tokens
 
@@ -669,6 +752,7 @@ The authorization page (login/signup form) is rendered from [Mustache](https://m
 | File                   | Purpose                              |
 | ---------------------- | ------------------------------------ |
 | `oauth-authorize.html` | Login/signup form with tab switching |
+| `oauth-consent.html`   | Consent screen for a signed-in user ([session action](#signing-in-with-an-existing-session)) |
 | `oauth-common.css`     | Shared styles for the page           |
 | `lion.svg`             | Decorative SVG included in the page  |
 
@@ -699,6 +783,18 @@ The `oauth-authorize.html` template receives these variables:
 | `hiddenFields` | `string`  | Pre-rendered hidden inputs for OAuth state          |
 
 Each field object in `signinFields` / `signupFields` has: `name`, `label`, `type`, `required`, and optional `minlength` / `maxlength`.
+
+The `oauth-consent.html` template receives:
+
+| Variable         | Type     | Description                                                          |
+| ---------------- | -------- | -------------------------------------------------------------------- |
+| `clientLabel`    | `string` | The client's `client_name`, or the redirect host when it gave none   |
+| `userName`       | `string` | The signed-in user's `name` from the session action (may be empty)   |
+| `errorHtml`      | `string` | Pre-rendered error message HTML (empty if no error)                  |
+| `clientInfoHtml` | `string` | Pre-rendered redirect host, plus a warning for loopback redirects    |
+| `hiddenFields`   | `string` | Pre-rendered hidden inputs: `mode`, `consent_token`, and the OAuth parameters |
+
+Both templates get the `defaultThemeCss`, `commonCss`, `themeCss`, and `lionSvg` partials. Keep the two submit buttons named `decision` with values `approve` and `deny`.
 
 ### Customization
 
@@ -750,6 +846,7 @@ Delivery is authorized per channel, not broadcast to everyone. Each MCP session 
 | `oauthClientTtl`     | `MCP_OAUTH_CLIENT_TTL`     | `2592000`           | OAuth client registration TTL (seconds)  |
 | `oauthCodeTtl`       | `MCP_OAUTH_CODE_TTL`       | `300`               | Authorization code TTL (seconds)         |
 | `oauthCimdEnabled`   | `MCP_OAUTH_CIMD_ENABLED`   | `true`              | Accept [Client ID Metadata Documents](#client-id-metadata-documents) |
+| `oauthSignInUrl`     | `MCP_OAUTH_SIGN_IN_URL`    | `""`                | Where a signed-out browser is sent, with `return`, when a [session action](#signing-in-with-an-existing-session) is set |
 | `authMode`           | `MCP_AUTH_MODE`            | `"required"`        | `"optional"` admits anonymous clients for `mcp.public` actions |
 | `sessionTtl`         | `MCP_SESSION_TTL`          | `86400`             | Shared MCP session registry TTL, refreshed on activity (seconds) |
 | `anonymousSessionTtl` | `MCP_ANONYMOUS_SESSION_TTL` | `3600`           | Idle TTL for anonymous sessions (seconds)  |

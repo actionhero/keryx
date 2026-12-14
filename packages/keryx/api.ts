@@ -9,6 +9,7 @@ export {
   type ActionParams,
   type ActionResponse,
   type McpActionConfig,
+  type McpToolAnnotations,
   type OAuthActionResponse,
 } from "./classes/Action";
 export { API, RUN_MODE } from "./classes/API";

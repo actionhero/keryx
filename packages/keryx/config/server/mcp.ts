@@ -33,6 +33,11 @@ export const configServerMcp = {
     "MCP_OAUTH_REFRESH_TTL",
     60 * 60 * 24 * 30,
   ), // 30 days, in seconds
+  // Where `/oauth/authorize` sends a browser nobody is signed in to, when an
+  // action is tagged `mcp.isSessionAction`. The authorize URL to come back to
+  // is appended as the `return` query parameter. Empty: show the login and
+  // signup form instead.
+  oauthSignInUrl: await loadFromEnvIfSet("MCP_OAUTH_SIGN_IN_URL", ""),
   oauthTrustProxy: await loadFromEnvIfSet("MCP_OAUTH_TRUST_PROXY", false),
   // Client ID Metadata Documents (MCP 2026-07-28 / SEP-991): accept an HTTPS
   // URL as a `client_id` and fetch the client's metadata from it, so clients

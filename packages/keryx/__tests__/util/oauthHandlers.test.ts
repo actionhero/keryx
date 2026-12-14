@@ -714,6 +714,18 @@ describe("handleAuthorizeGet", () => {
     expect(res.headers.get("Content-Type")).toContain("text/html");
   });
 
+  test("the page is never cached or framed", async () => {
+    const url = new URL(
+      "http://localhost/oauth/authorize?client_id=x&redirect_uri=y",
+    );
+    const res = await handleAuthorizeGet(url, templates);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(res.headers.get("Content-Security-Policy")).toBe(
+      "frame-ancestors 'none'",
+    );
+  });
+
   test("shows the redirect host and a loopback warning", async () => {
     const url = new URL(
       "http://localhost/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A9999%2Fcb",
