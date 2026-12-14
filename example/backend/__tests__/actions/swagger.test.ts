@@ -108,21 +108,44 @@ describe("swagger", () => {
     const swaggerPath = response.paths["/swagger"]!.get!;
 
     expect(swaggerPath.responses["200"]).toBeDefined();
-    expect(swaggerPath.responses["400"]).toBeDefined();
-    expect(swaggerPath.responses["404"]).toBeDefined();
-    expect(swaggerPath.responses["422"]).toBeDefined();
-    expect(swaggerPath.responses["500"]).toBeDefined();
-
-    // Verify response schemas
     expect(
       swaggerPath.responses["200"]!.content["application/json"].schema,
     ).toBeDefined();
-    for (const status of ["400", "404", "422", "500"]) {
-      expect(
-        swaggerPath.responses[status]!.content["application/json"].schema,
-      ).toEqual({ $ref: "#/components/schemas/ErrorResponse" });
+
+    // One response per status the server maps an error to, plus `default`
+    expect(
+      Object.keys(swaggerPath.responses)
+        .filter((s) => s !== "200")
+        .sort(),
+    ).toEqual([
+      "400",
+      "401",
+      "403",
+      "404",
+      "406",
+      "408",
+      "409",
+      "413",
+      "429",
+      "500",
+      "default",
+    ]);
+    for (const [status, response] of Object.entries(swaggerPath.responses)) {
+      if (status === "200") continue;
+      expect(response.content["application/json"].schema).toEqual({
+        $ref: "#/components/schemas/ErrorResponse",
+      });
     }
     expect(response.components.schemas.ErrorResponse).toBeDefined();
+  });
+
+  test("swagger documents streaming actions as server-sent events", async () => {
+    const res = await fetch(getUrl() + "/api/swagger");
+    const response = (await res.json()) as ActionResponse<Swagger>;
+    const op = response.paths["/streaming/counter"]!.get!;
+    expect(op.responses["200"]!.content).toEqual({
+      "text/event-stream": { schema: { type: "string" } },
+    });
   });
 
   test("swagger groups actions by tags", async () => {
@@ -384,6 +407,9 @@ describe("swagger", () => {
       body: JSON.stringify({ name: "x" }),
     });
     expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(Object.keys(swagger.paths["/user"]!.put!.responses)).toContain(
+      String(res.status),
+    );
     const body = (await res.json()) as { error: Record<string, unknown> };
 
     const validate = new Ajv2020({
