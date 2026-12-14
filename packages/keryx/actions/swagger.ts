@@ -1,5 +1,7 @@
+import { STATUS_CODES } from "node:http";
 import { Action, api, config } from "../api";
 import { HTTP_METHOD } from "../classes/Action";
+import { ErrorStatusCodes } from "../classes/TypedError";
 import packageJSON from "../package.json";
 import { zodToOpenApiSchema } from "../util/openApiSchema";
 
@@ -59,48 +61,52 @@ const errorResponseSchema = {
   $ref: `#/components/schemas/${ERROR_SCHEMA_NAME}`,
 };
 
-const swaggerResponses = {
-  "200": {
-    description: "successful operation",
-    content: {
-      "application/json": {
-        schema: {},
-      },
-    },
-  },
-  "400": {
-    description: "Invalid input",
-    content: {
-      "application/json": {
-        schema: errorResponseSchema,
-      },
-    },
-  },
-  "404": {
-    description: "Not Found",
-    content: {
-      "application/json": {
-        schema: errorResponseSchema,
-      },
-    },
-  },
-  "422": {
-    description: "Missing or invalid params",
-    content: {
-      "application/json": {
-        schema: errorResponseSchema,
-      },
-    },
-  },
-  "500": {
-    description: "Server error",
-    content: {
-      "application/json": {
-        schema: errorResponseSchema,
-      },
-    },
-  },
+// Why the server answers with each status. Statuses not listed here (e.g. ones an app maps
+// an error type to) use the standard reason phrase.
+const errorStatusDescriptions: Record<number, string> = {
+  400: "The request body could not be parsed",
+  401: "No valid session",
+  403: "Not allowed",
+  404: "Not found",
+  406: "Missing or invalid params",
+  408: "The action timed out",
+  409: "Conflicts with the current state of the resource",
+  413: "The request body is too large",
+  429: "Rate limited",
+  500: "Server error",
 };
+
+/**
+ * The error responses every operation can return: one per status the web server maps an
+ * error to (`ErrorStatusCodes`, merged with `config.server.web.errorStatusCodes`), plus
+ * 400 and 413 for request bodies it can't read, plus `default` for errors thrown with their
+ * own `status`. All share the `ErrorResponse` body.
+ */
+function buildErrorResponses(): Record<string, unknown> {
+  const statuses = new Set<number>([400, 413]);
+  for (const status of Object.values({
+    ...ErrorStatusCodes,
+    ...config.server.web.errorStatusCodes,
+  })) {
+    if (typeof status === "number") statuses.add(status);
+  }
+
+  const content = { "application/json": { schema: errorResponseSchema } };
+  const responses: Record<string, unknown> = {};
+  for (const status of [...statuses].sort((a, b) => a - b)) {
+    responses[String(status)] = {
+      description:
+        errorStatusDescriptions[status] ?? STATUS_CODES[status] ?? "Error",
+      content,
+    };
+  }
+  responses.default = {
+    description:
+      "Any other error, e.g. a TypedError thrown with its own status",
+    content,
+  };
+  return responses;
+}
 
 export class Swagger implements Action {
   name = "swagger";
@@ -109,6 +115,7 @@ export class Swagger implements Action {
   web = { route: "/swagger", method: HTTP_METHOD.GET };
 
   async run() {
+    const errorResponses = buildErrorResponses();
     const paths: Record<string, Record<string, unknown>> = {};
     const components: {
       schemas: Record<string, unknown>;
@@ -223,9 +230,13 @@ export class Swagger implements Action {
       }
 
       // Build responses - use generated schema if available
-      const responses: Record<string, unknown> = JSON.parse(
-        JSON.stringify(swaggerResponses),
-      );
+      const responses: Record<string, unknown> = {
+        "200": {
+          description: "successful operation",
+          content: { "application/json": { schema: {} } },
+        },
+        ...errorResponses,
+      };
 
       if (action.web?.streaming) {
         // Streaming endpoints return SSE

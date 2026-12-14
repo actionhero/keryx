@@ -160,6 +160,10 @@ export async function generateBuiltinActionContents(): Promise<
       'from "keryx"',
     );
     content = content.replace(
+      /from ["']\.\.\/classes\/TypedError["']/g,
+      'from "keryx"',
+    );
+    content = content.replace(
       /from ["']\.\.\/util\/openApiSchema["']/g,
       'from "keryx"',
     );

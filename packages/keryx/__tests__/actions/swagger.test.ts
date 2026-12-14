@@ -4,6 +4,8 @@ import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 import { api } from "../../api";
 import { type Action, HTTP_METHOD } from "../../classes/Action";
+import { ErrorType } from "../../classes/TypedError";
+import { config } from "../../config";
 import { useTestServer } from "./../setup";
 
 const getUrl = useTestServer();
@@ -208,22 +210,60 @@ describe("swagger document validity", () => {
     }
   });
 
-  test("every error response references the shared error schema", async () => {
+  test("every operation documents the statuses errors are actually sent with", async () => {
     const doc = await getDocument();
     expect(doc.components.schemas.ErrorResponse).toBeDefined();
 
-    let errorResponses = 0;
+    // `ErrorStatusCodes` defaults, 400/413 for unreadable bodies, and `default`
+    // for errors thrown with their own status. Nothing maps to 422 by default.
+    const expected = [
+      "400",
+      "401",
+      "403",
+      "404",
+      "406",
+      "408",
+      "409",
+      "413",
+      "429",
+      "500",
+      "default",
+    ];
+
+    let operations = 0;
     for (const methods of Object.values<Record<string, any>>(doc.paths)) {
       for (const op of Object.values<Record<string, any>>(methods)) {
-        for (const status of ["400", "404", "422", "500"]) {
+        const errorStatuses = Object.keys(op.responses).filter(
+          (s) => s !== "200",
+        );
+        expect(errorStatuses.sort()).toEqual(expected);
+        for (const status of expected) {
           expect(
             op.responses[status].content["application/json"].schema,
           ).toEqual({ $ref: "#/components/schemas/ErrorResponse" });
-          errorResponses++;
+          expect(op.responses[status].description).toBeString();
         }
+        operations++;
       }
     }
-    expect(errorResponses).toBeGreaterThan(0);
+    expect(operations).toBeGreaterThan(0);
+  });
+
+  test("statuses an app maps error types to are documented", async () => {
+    const original = config.server.web.errorStatusCodes;
+    config.server.web.errorStatusCodes = {
+      [ErrorType.CONNECTION_ACTION_PARAM_VALIDATION]: 422,
+    };
+    try {
+      const doc = await getDocument();
+      const op = doc.paths["/test/valid-error"].get;
+      expect(op.responses["422"].content["application/json"].schema).toEqual({
+        $ref: "#/components/schemas/ErrorResponse",
+      });
+      expect(op.responses["422"].description).toBe("Unprocessable Entity");
+    } finally {
+      config.server.web.errorStatusCodes = original;
+    }
   });
 
   test("the error schema matches the body the server sends", async () => {
@@ -232,6 +272,9 @@ describe("swagger document validity", () => {
 
     const res = await fetch(getUrl() + "/api/test/valid-error?count=abc");
     expect(res.status).toBeGreaterThanOrEqual(400);
+    // The status the server answered with is one the document lists
+    const op = doc.paths["/test/valid-error"].get;
+    expect(Object.keys(op.responses)).toContain(String(res.status));
     const body = (await res.json()) as { error: Record<string, unknown> };
 
     const validate = new Ajv2020({

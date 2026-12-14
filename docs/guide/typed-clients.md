@@ -112,7 +112,7 @@ Keryx's Swagger action uses `z.toJSONSchema()` with `io: "input"` to generate re
 
 The spec is OpenAPI 3.1, so its schemas are JSON Schema 2020-12: a literal is `const`, and `null` is `{ "type": "null" }`. A branded type such as `string & { readonly __brand: "UserId" }` is documented as the primitive it wraps (`{ "type": "string" }`). An intersection of object types becomes one object with the properties merged.
 
-Every operation's `400`, `404`, `422`, and `500` responses point to the shared `ErrorResponse` schema in `components.schemas`. It describes the body the server sends on failure: `{ "error": { "message", "type", "timestamp", "key"?, "value"?, "details"?, "stack"? } }`.
+Every operation lists one error response per status the server can send: each status in `ErrorStatusCodes` (merged with your app's `config.server.web.errorStatusCodes`), `400` and `413` for request bodies it can't read, and `default` for a `TypedError` thrown with its own `status`. They all point to the shared `ErrorResponse` schema in `components.schemas`, which describes the body the server sends on failure: `{ "error": { "message", "type", "timestamp", "key"?, "value"?, "details"?, "stack"? } }`.
 
 ::: tip Automate type generation
 Add a script to your `package.json` so types stay fresh:
