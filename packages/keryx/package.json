@@ -1,6 +1,6 @@
 {
   "name": "keryx",
-  "version": "0.59.1",
+  "version": "0.59.2",
   "module": "index.ts",
   "type": "module",
   "license": "MIT",
@@ -105,7 +105,9 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@seriousme/openapi-schema-validator": "^2.12.0",
     "@types/bun": "^1.4.5",
+    "ajv": "^8.20.0",
     "drizzle-kit": "^0.31.11",
     "drizzle-zod": "^0.8.3"
   }

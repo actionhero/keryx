@@ -1,8 +1,6 @@
 import { Action, api, config, HTTP_METHOD, zodToOpenApiSchema } from "keryx";
 import pkg from "../package.json";
 
-const SWAGGER_VERSION = "3.0.0";
-
 // Public shape of the OpenAPI doc this action emits. Kept local because
 // the only consumer is `ActionResponse<Swagger>` in tests — defining
 // these inline keeps the action self-contained.
@@ -65,11 +63,60 @@ type SwaggerDocument = {
   security: Array<Record<string, string[]>>;
 };
 
-const errorResponseSchema = {
+// OpenAPI 3.1 schema objects are JSON Schema 2020-12, which is what both the Zod input
+// schemas (`z.toJSONSchema()`) and the generated response schemas use (`const`,
+// `{ type: "null" }`). OpenAPI 3.0 allows neither.
+const SWAGGER_VERSION = "3.1.0";
+
+/** Name of the shared error schema in `components.schemas`. */
+const ERROR_SCHEMA_NAME = "ErrorResponse";
+
+// The body of every error response, as built by `buildErrorPayload()` in `util/webResponse.ts`.
+const errorSchema = {
   type: "object",
+  description: "The body of an error response",
   properties: {
-    error: { type: "string" },
+    error: {
+      type: "object",
+      properties: {
+        message: { type: "string", description: "What went wrong" },
+        type: {
+          type: "string",
+          description:
+            "The error's ErrorType, e.g. CONNECTION_ACTION_PARAM_REQUIRED",
+        },
+        timestamp: {
+          type: "integer",
+          format: "int64",
+          description:
+            "When the error happened, in milliseconds since the Unix epoch",
+        },
+        key: {
+          type: "string",
+          description: "The param that failed validation, for param errors",
+        },
+        value: {
+          description: "The value of that param, for param errors",
+        },
+        details: {
+          type: "object",
+          additionalProperties: true,
+          description:
+            "Extra detail about the error. Validation errors list every invalid field in `issues`",
+        },
+        stack: {
+          type: "string",
+          description: "Stack trace, when `includeStackInErrors` is on",
+        },
+      },
+      required: ["message", "type", "timestamp"],
+    },
   },
+  required: ["error"],
+};
+
+const errorResponseSchema = {
+  $ref: `#/components/schemas/${ERROR_SCHEMA_NAME}`,
 };
 
 const swaggerResponses = {
@@ -118,7 +165,7 @@ const swaggerResponses = {
 export class Swagger implements Action {
   name = "swagger";
   description =
-    "Returns the full API documentation as an OpenAPI 3.0.0 JSON document. Includes all available endpoints with their routes, methods, request schemas, response schemas, and parameter descriptions. Does not require authentication.";
+    "Returns the full API documentation as an OpenAPI 3.1.0 JSON document. Includes all available endpoints with their routes, methods, request schemas, response schemas, and parameter descriptions. Does not require authentication.";
   web = { route: "/swagger", method: HTTP_METHOD.GET };
 
   async run(): Promise<SwaggerDocument> {
@@ -127,7 +174,7 @@ export class Swagger implements Action {
       schemas: Record<string, unknown>;
       securitySchemes?: Record<string, unknown>;
     } = {
-      schemas: {},
+      schemas: { [ERROR_SCHEMA_NAME]: errorSchema },
       securitySchemes: {
         sessionCookie: {
           type: "apiKey",

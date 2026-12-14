@@ -46,6 +46,14 @@ export type JSONSchema = {
  * declaration, so they are typed at `location` instead. A string index signature
  * (`Record<string, T>`, `{ [key: string]: T }`) becomes `additionalProperties`.
  *
+ * An intersection that includes a primitive (a branded type such as
+ * `string & { readonly __brand: "UserId" }`) becomes that primitive. An intersection of
+ * object types becomes one object with the members' properties merged, rather than
+ * `allOf`, matching how the rest of the generator inlines types.
+ *
+ * The output is JSON Schema 2020-12, as used by OpenAPI 3.1: literals use `const` and
+ * `null` is `{ type: "null" }`.
+ *
  * @param type - The ts-morph Type to convert
  * @param visited - Set of type text strings already visited (prevents infinite recursion for circular types)
  * @param location - Any node in the project the type came from (typically the action
@@ -100,7 +108,7 @@ export function typeToJsonSchema(
   }
 
   if (type.isNull()) {
-    return { type: "null" as any };
+    return { type: "null" };
   }
 
   if (type.isUndefined()) {
@@ -137,8 +145,27 @@ export function typeToJsonSchema(
     };
   }
 
-  // Handle objects/interfaces
-  if (type.isObject()) {
+  // Handle intersections. A branded primitive (`string & { readonly __brand: "Id" }`)
+  // is that primitive on the wire, so describe it as the primitive. An intersection
+  // of object types falls through to the object case below, which merges the
+  // members' properties (ts-morph reports the combined property list).
+  if (type.isIntersection()) {
+    const primitive = type
+      .getIntersectionTypes()
+      .find(
+        (t) =>
+          t.isString() ||
+          t.isStringLiteral() ||
+          t.isNumber() ||
+          t.isNumberLiteral() ||
+          t.isBoolean() ||
+          t.isBooleanLiteral(),
+      );
+    if (primitive) return typeToJsonSchema(primitive, visited, location);
+  }
+
+  // Handle objects/interfaces, and intersections of them
+  if (type.isObject() || type.isIntersection()) {
     // Check if it's a Date
     if (type.getSymbol()?.getName() === "Date") {
       return { type: "string", description: "ISO 8601 date string" };
