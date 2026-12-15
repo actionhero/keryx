@@ -43,7 +43,7 @@ export const buildHeaders = (
 
   Object.assign(headers, getSecurityHeaders());
 
-  if (connection) {
+  if (connection?.sendSessionCookie) {
     const secure =
       config.session.cookieSecure ||
       config.server.web.applicationUrl.startsWith("https");
@@ -58,7 +58,9 @@ export const buildHeaders = (
       .filter(Boolean)
       .join("; ");
     headers["Set-Cookie"] = flags;
+  }
 
+  if (connection) {
     if (connection.rateLimitInfo) {
       const rateLimitInfo = connection.rateLimitInfo;
       headers["X-RateLimit-Limit"] = String(rateLimitInfo.limit);

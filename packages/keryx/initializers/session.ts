@@ -19,6 +19,10 @@ function getKey(sessionId: Connection["sessionId"]) {
   return `${prefix}:${sessionId}`;
 }
 
+function getRotatedKey(sessionId: Connection["sessionId"]) {
+  return `${prefix}-rotated:${sessionId}`;
+}
+
 /**
  * Load a session from Redis by session ID. Refreshes the TTL on access.
  *
@@ -102,6 +106,14 @@ async function regenerate<T extends Record<string, any>>(
   await api.redis.redis.set(newKey, JSON.stringify(sessionData));
   await api.redis.redis.expire(newKey, config.session.ttl);
   await api.redis.redis.del(oldKey);
+  // Remember that the old ID was rotated away, so responses to requests that were
+  // already in flight with the old cookie don't set it again (see `wasRotated`).
+  await api.redis.redis.set(
+    getRotatedKey(oldSessionId),
+    newSessionId,
+    "EX",
+    config.session.ttl,
+  );
 
   // Update the connection map when connection.id tracks the session cookie
   const oldId = connection.id;
@@ -114,6 +126,19 @@ async function regenerate<T extends Record<string, any>>(
   connection.session = sessionData as SessionData<T>;
 
   return connection.session;
+}
+
+/**
+ * Whether a session ID was rotated away by {@link regenerate}. The web server checks
+ * this before echoing a request's session cookie back, so a request that was in flight
+ * with the old cookie while another request signed in can't overwrite the new cookie
+ * with the old, signed-out ID. The marker lasts as long as a session (`config.session.ttl`).
+ *
+ * @param sessionId - The session ID the request arrived with.
+ * @returns `true` if the ID was replaced by `regenerate()` within the session TTL.
+ */
+async function wasRotated(sessionId: Connection["sessionId"]) {
+  return (await api.redis.redis.exists(getRotatedKey(sessionId))) > 0;
 }
 
 /**
@@ -146,6 +171,7 @@ export class Session extends Initializer {
       create,
       update,
       regenerate,
+      wasRotated,
       destroy,
     };
   }

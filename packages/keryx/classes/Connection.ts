@@ -131,6 +131,12 @@ export class Connection<
    * `rawRequest.text()` resolves to `""`. Headers are always safe to read.
    */
   rawRequest?: Request;
+  /**
+   * Whether web responses for this connection set the session cookie. The web server
+   * turns this off when the request's session ID was rotated away by another request
+   * while this one was in flight, so the response doesn't hand the old ID back.
+   */
+  sendSessionCookie = true;
   /** Rate-limit metadata populated by the rate-limit middleware. */
   rateLimitInfo?: RateLimitInfo;
   /** Request correlation ID for distributed tracing. Propagated from the incoming `X-Request-Id` header when `config.server.web.correlationId.trustProxy` is enabled. */
