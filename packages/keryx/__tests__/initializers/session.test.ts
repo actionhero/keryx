@@ -304,6 +304,22 @@ describe("session initializer", () => {
     expect(result).toBeNull();
   });
 
+  test("regenerate marks the old session ID as rotated", async () => {
+    const connection = new Connection(CONNECTION_TYPE.WEB, "test-regen-mark");
+    await api.session.create(connection, { userId: 60 });
+
+    const oldId = connection.sessionId;
+    expect(await api.session.wasRotated(oldId)).toBe(false);
+
+    await api.session.regenerate(connection);
+
+    expect(await api.session.wasRotated(oldId)).toBe(true);
+    expect(await api.session.wasRotated(connection.sessionId)).toBe(false);
+    const ttl = await api.redis.redis.ttl(`session-rotated:${oldId}`);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(config.session.ttl);
+  });
+
   test("regenerate sets TTL on the new session key", async () => {
     const connection = new Connection(CONNECTION_TYPE.WEB, "test-regen-ttl");
     await api.session.create(connection, { userId: 50 });

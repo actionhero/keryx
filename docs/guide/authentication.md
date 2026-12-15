@@ -31,6 +31,8 @@ const userId = connection.session?.data.userId;
 await api.session.destroy(connection);
 ```
 
+Regenerating the session marks the old ID as rotated away. A request that was already in flight with the old cookie, such as a background fetch racing the login, answers without a `Set-Cookie` header, so it can't overwrite the new cookie and sign the client back out.
+
 Sessions are typed via the generic `Connection<T>` parameter, giving you type-safe access to session data throughout your middleware and actions.
 
 ## Login Action

@@ -662,6 +662,33 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
     }
   }
 
+  /**
+   * Turn off the session cookie on this request's response when another request rotated
+   * the session ID away while this one was in flight (see `api.session.wasRotated`).
+   * Otherwise a slow request carrying the old cookie, finishing after a sign-in, would
+   * set the old, signed-out ID again and sign the client back out. A session ID that is
+   * new or was rotated during this request differs from the request's cookie, so it is
+   * always sent without a Redis lookup.
+   *
+   * @param connection - The request's connection.
+   * @param req - The incoming request, for the cookie it arrived with.
+   */
+  private async guardSessionCookie(connection: Connection, req: Request) {
+    const cookies = new Bun.CookieMap(req.headers.get("cookie") ?? "");
+    const incoming = cookies.get(config.session.cookieName);
+    if (!incoming || incoming !== connection.id) return;
+    try {
+      if (await api.session.wasRotated(incoming)) {
+        connection.sendSessionCookie = false;
+      }
+    } catch (e) {
+      // The client already holds this cookie, so leaving it out only skips the
+      // Max-Age refresh. That beats risking a stale ID when Redis can't answer.
+      connection.sendSessionCookie = false;
+      logger.warn(`Could not check session rotation: ${e}`);
+    }
+  }
+
   async handleWebAction(
     req: Request,
     url: ReturnType<typeof parse>,
@@ -699,6 +726,7 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
     // Handle OPTIONS requests.
     // As we don't really know what action the client wants (HTTP Method is always OPTIONS), we just return a 200 response.
     if (httpMethod === "OPTIONS") {
+      await this.guardSessionCookie(connection, req);
       return { response: buildResponse(connection, {}, 200, requestOrigin) };
     }
 
@@ -708,6 +736,7 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
     } catch (e) {
       connection.destroy();
       if (e instanceof TypedError) {
+        await this.guardSessionCookie(connection, req);
         return {
           response: buildError(connection, e, 413, requestOrigin),
         };
@@ -746,6 +775,7 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
               cause: e,
             });
       const status = error.message.startsWith("Payload Too Large") ? 413 : 400;
+      await this.guardSessionCookie(connection, req);
       return {
         response: buildError(connection, error, status, requestOrigin),
         actionName: actionName ?? undefined,
@@ -758,6 +788,8 @@ export class WebServer extends Server<ReturnType<typeof Bun.serve>> {
       httpMethod,
       req.url,
     );
+
+    await this.guardSessionCookie(connection, req);
 
     // For streaming responses, defer connection cleanup until the stream closes
     if (response instanceof StreamingResponse) {

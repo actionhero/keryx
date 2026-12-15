@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Status } from "../../actions/status";
 import { type ActionResponse, api, config } from "../../api";
 import { type Action, HTTP_METHOD } from "../../classes/Action";
+import type { Connection } from "../../classes/Connection";
 import {
   ErrorType,
   TypedError,
@@ -267,6 +268,107 @@ describe("cookies", () => {
     const res = await fetch(getUrl() + "/api/status");
     const setCookie = res.headers.get("set-cookie") ?? "";
     expect(setCookie).toContain(`${config.session.cookieName}=`);
+  });
+});
+
+describe("session rotation", () => {
+  let releaseSlow: () => void = () => {};
+  let slowStarted: () => void = () => {};
+
+  beforeAll(() => {
+    api.actions.actions.push(
+      {
+        name: "test:session:start",
+        inputs: z.object({}),
+        web: { route: "/test/session/start", method: HTTP_METHOD.POST },
+        run: async (_params: unknown, connection: Connection) => {
+          await connection.loadSession();
+          if (!connection.session) await api.session.create(connection, {});
+          return { id: connection.id };
+        },
+      } as unknown as Action,
+      {
+        name: "test:session:rotate",
+        inputs: z.object({}),
+        web: { route: "/test/session/rotate", method: HTTP_METHOD.POST },
+        run: async (_params: unknown, connection: Connection) => {
+          await connection.regenerateSession();
+          return { id: connection.id };
+        },
+      } as unknown as Action,
+      {
+        name: "test:session:slow",
+        inputs: z.object({}),
+        web: { route: "/test/session/slow", method: HTTP_METHOD.GET },
+        run: async (_params: unknown, connection: Connection) => {
+          await connection.loadSession();
+          slowStarted();
+          await new Promise<void>((resolve) => {
+            releaseSlow = resolve;
+          });
+          return { ok: true };
+        },
+      } as unknown as Action,
+    );
+  });
+
+  afterAll(() => {
+    api.actions.actions = api.actions.actions.filter(
+      (a) => !a.name.startsWith("test:session:"),
+    );
+  });
+
+  const cookieFor = (id: string) => `${config.session.cookieName}=${id}`;
+
+  test("a request in flight when the session rotates doesn't set the old ID", async () => {
+    const url = getUrl();
+    const start = await fetch(url + "/api/test/session/start", {
+      method: "POST",
+    });
+    const { id: oldId } = (await start.json()) as { id: string };
+    expect(start.headers.get("set-cookie")).toContain(cookieFor(oldId));
+
+    // Start a slow request with the old cookie and wait until it's running
+    const started = new Promise<void>((resolve) => {
+      slowStarted = resolve;
+    });
+    const slow = fetch(url + "/api/test/session/slow", {
+      headers: { Cookie: cookieFor(oldId) },
+    });
+    await started;
+
+    // Rotate the session while the slow request is still in flight
+    const rotate = await fetch(url + "/api/test/session/rotate", {
+      method: "POST",
+      headers: { Cookie: cookieFor(oldId) },
+    });
+    const { id: newId } = (await rotate.json()) as { id: string };
+    expect(newId).not.toBe(oldId);
+    expect(rotate.headers.get("set-cookie")).toContain(cookieFor(newId));
+
+    // The slow request finishes last: it must not hand the old ID back
+    releaseSlow();
+    const slowRes = await slow;
+    expect(slowRes.status).toBe(200);
+    expect(slowRes.headers.get("set-cookie")).toBeNull();
+
+    // Later requests with the old cookie don't revive it either
+    const late = await fetch(url + "/api/status", {
+      headers: { Cookie: cookieFor(oldId) },
+    });
+    expect(late.headers.get("set-cookie")).toBeNull();
+  });
+
+  test("a request with an unrotated cookie still refreshes it", async () => {
+    const url = getUrl();
+    const start = await fetch(url + "/api/test/session/start", {
+      method: "POST",
+    });
+    const { id } = (await start.json()) as { id: string };
+    const res = await fetch(url + "/api/status", {
+      headers: { Cookie: cookieFor(id) },
+    });
+    expect(res.headers.get("set-cookie")).toContain(cookieFor(id));
   });
 });
 
